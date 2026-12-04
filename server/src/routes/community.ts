@@ -1,13 +1,31 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.ts';
 import type { Runner, Services } from '../app.ts';
-import { clearTenantCache } from '../app.ts';
+import { clearTenantCache, DEMO_COOKIE, requestHost } from '../app.ts';
+import type { Tx } from '../db.ts';
 import { many, one } from '../db.ts';
 import { fail, forbidden } from '../errors.ts';
 import { saveUpload } from '../services/files.ts';
 import { z } from './z.ts';
 
 const LANGS = ['en', 'ta', 'hi', 'te', 'kn', 'ml'] as const;
+
+const requestHostIsDemo = (req: FastifyRequest) => requestHost(req) === config.demoHost;
+
+// The site's name and the operator that runs it: the live contract that includes management, or the
+// earliest live one.
+export async function siteBrand(tx: Tx) {
+  const t = (await one(tx, `select t.brand_name, t.default_background, n.name as root_name from app.tenants t
+    left join app.property_nodes n on n.tenant_id = t.id and n.parent_id is null`))!;
+  const operator = await one(tx, `select o.name, o.slug, o.action_color, o.default_background, c.ref as contract_ref, cl.name as client
+      from app.contract_sites cs
+      join app.service_contracts c on c.operator_id = cs.operator_id and c.id = cs.contract_id
+      join app.operators o on o.id = cs.operator_id and o.status = 'active'
+      join app.operator_clients cl on cl.operator_id = c.operator_id and cl.id = c.client_id
+     where app.contract_live(c.status, c.starts_on, c.ends_on)
+     order by 'management' = any (c.services) desc, c.starts_on limit 1`);
+  return { siteName: t.root_name ?? t.brand_name, defaultBackground: t.default_background as string, operator: operator ?? null };
+}
 
 export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Services) {
   // The installable app: a manifest and an icon in the community's own name and colour.
@@ -39,10 +57,40 @@ export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Se
     return { ok: true };
   }));
 
+  // What the frame shows before and after sign-in. A site run by an operator under a live contract
+  // shows the operator's name on top and the site's name below it; a site its association runs
+  // itself shows its own name, "<name> Pragati".
   app.get('/api/public/community', async req => {
+    const demo = !!config.demoHost && requestHostIsDemo(req);
+    if (req.operator) {
+      const o = req.operator;
+      return { kind: 'operator', platformName: o.name, brandName: o.name, operatorName: o.name, siteName: null,
+        primaryColor: o.action_color, actionColor: o.action_color, defaultBackground: o.default_background, languages: ['en', 'ta', 'hi'],
+        assistantName: 'Ask Pragathi', assistantOn: false, hasLogo: false, isDemo: o.is_demo, demoChooser: demo };
+    }
     const t = req.tenant!;
-    return { platformName: t.platform_name, brandName: t.brand_name, primaryColor: t.primary_color,
-      languages: t.languages, assistantName: t.assistant_name, assistantOn: !!config.ask.apiKey && t.assistant_enabled, hasLogo: !!t.logo_file_id, isDemo: t.is_demo };
+    const site = await run.open(req, tx => siteBrand(tx));
+    return { kind: 'site', platformName: t.platform_name, brandName: t.brand_name, primaryColor: t.primary_color,
+      languages: t.languages, assistantName: t.assistant_name, assistantOn: !!config.ask.apiKey && t.assistant_enabled, hasLogo: !!t.logo_file_id,
+      isDemo: t.is_demo, demoChooser: demo, siteName: site.siteName, operatorName: site.operator?.name ?? null,
+      actionColor: site.operator?.action_color ?? null, defaultBackground: site.operator?.default_background ?? site.defaultBackground };
+  });
+
+  // On the pilot's shared address: the demo sites and operators a visitor can look at, and their choice.
+  app.get('/api/public/demo', async (req, reply) => {
+    if (!config.demoHost || !requestHostIsDemo(req)) return reply.code(404).send({ error: 'Not found.', code: 'not_found' });
+    const sites = (await svc.pool.query(`select * from app.demo_places()`)).rows;
+    const current = req.operator ? `op:${req.operator.slug}` : req.tenant ? `site:${req.tenant.slug}` : null;
+    return { places: sites, current };
+  });
+  app.post('/api/public/demo', async (req, reply) => {
+    if (!config.demoHost || !requestHostIsDemo(req)) return reply.code(404).send({ error: 'Not found.', code: 'not_found' });
+    const b = z.object({ place: z.string().regex(/^(site|op):[a-z0-9-]{3,40}$/) }).parse(req.body);
+    const ok = (await svc.pool.query(`select 1 from app.demo_places() where place = $1`, [b.place])).rowCount;
+    if (!ok) fail(404, 'That demo is not available.', 'not_found');
+    reply.setCookie(DEMO_COOKIE, b.place, { httpOnly: true, secure: config.isProd, sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 30 });
+    reply.clearCookie('pragati_session', { path: '/' });
+    return { ok: true };
   });
 
   app.get('/api/public/logo', async (req, reply) => {
@@ -55,6 +103,18 @@ export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Se
   });
 
   app.get('/api/me', async req => run.auth(req, async ({ tx, actor }) => {
+    const premises = await many(tx, `
+      select u.id, u.label, ut.name as type, ut.space_use, o.name as organisation, op.position,
+             (select string_agg(a.name, ', ' order by a.depth) from app.property_nodes a
+               where a.id = any (n.ancestor_ids || n.id) and a.depth > 0) as location
+        from app.organisation_people op
+        join app.organisations o on o.tenant_id = op.tenant_id and o.id = op.organisation_id and o.archived_at is null
+        join app.organisation_units ou on ou.tenant_id = o.tenant_id and ou.organisation_id = o.id and ou.ends_on is null
+        join app.units u on u.tenant_id = ou.tenant_id and u.id = ou.unit_id and u.archived_at is null
+        join app.unit_types ut on ut.tenant_id = u.tenant_id and ut.id = u.unit_type_id
+        join app.property_nodes n on n.tenant_id = u.tenant_id and n.id = u.node_id
+       where op.person_id = $1 and op.ends_on is null
+       order by o.name, u.label`, [actor.personId]);
     const homes = await many(tx, `
       select u.id, u.label, ut.name as type,
              (select string_agg(a.name, ', ' order by a.depth) from app.property_nodes a
@@ -81,8 +141,9 @@ export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Se
     return {
       person: { id: actor.personId, name: actor.name, phone: actor.phone,
         photo: (await one(tx, `select photo_file_id from app.people where id = $1`, [actor.personId]))?.photo_file_id ?? null },
-      roles: actor.grants.map(g => ({ key: g.roleKey, name: g.roleName, scope: g.scopeName })),
-      permissions: actor.permissions(), homes, committees: seats, waitingForMyVote: waiting?.n ?? 0,
+      roles: actor.grants.map(g => ({ key: g.roleKey, name: g.roleName, scope: g.scopeName, shift: g.shiftName ?? null })),
+      permissions: actor.permissions(), homes, premises, committees: seats, waitingForMyVote: waiting?.n ?? 0,
+      home: actor.home({ homes: homes.length > 0, premises: premises.length > 0 }), duty: actor.duty,
     };
   }));
 

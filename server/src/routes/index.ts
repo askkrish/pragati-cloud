@@ -18,10 +18,13 @@ import { askRoutes } from './ask.ts';
 import { deliveryRoutes } from './delivery.ts';
 import { searchRoutes } from './search.ts';
 import { readingRoutes } from './reading.ts';
+import { operatorRoutes } from './operator.ts';
+import { nowRoutes } from './now.ts';
+import { siteRoutes } from './site.ts';
 
 export async function registerRoutes(app: FastifyInstance, run: Runner, svc: Services) {
   for (const r of [authRoutes, communityRoutes, propertyRoutes, peopleRoutes, committeeRoutes, approvalRoutes, recordRoutes,
-    operationsRoutes, workRoutes, assetRoutes, procurementRoutes, financeRoutes, financeReportRoutes, noticeRoutes, deliveryRoutes, searchRoutes, readingRoutes, askRoutes]) {
+    operationsRoutes, workRoutes, assetRoutes, procurementRoutes, financeRoutes, financeReportRoutes, noticeRoutes, deliveryRoutes, searchRoutes, readingRoutes, askRoutes, operatorRoutes, nowRoutes, siteRoutes]) {
     await r(app, run, svc);
   }
 }

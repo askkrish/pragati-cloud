@@ -18,6 +18,18 @@ export async function authRoutes(app: FastifyInstance, run: Runner, svc: Service
     const phone = normalisePhone(body.phone) ?? fail(400, 'Enter a valid mobile number.', 'invalid_phone');
     const challengeId = randomUUID();
     const code = newOtp();
+    // At an operator's address, its office staff sign in to the portfolio.
+    if (req.operator) {
+      const r = await run.openOperator(req, async (tx, operator) => {
+        const x = await one(tx, 'select * from auth_api.operator_otp_start($1, $2, $3, $4, $5, $6)',
+          [operator.id, challengeId, phone, otpHash(challengeId, code), config.otpTtlSeconds, clientIp(req)]);
+        if (x.status === 'rate_limited') fail(429, 'Too many codes were requested. Please wait 15 minutes.', 'rate_limited');
+        return { ...x, platform: operator.name, demo: operator.is_demo };
+      });
+      if (r.deliver && !r.demo) await svc.sms.sendOtp(phone, code, r.platform);
+      return { challengeId, message: 'If this number has access, a 6-digit code is on its way.',
+        ...((config.showOtpInResponse || r.demo) && r.deliver ? { devCode: code } : {}) };
+    }
     const res = await run.open(req, async (tx, tenant) => {
       const r = await one(tx, 'select * from auth_api.otp_start($1, $2, $3, $4, $5, $6)',
         [tenant.id, challengeId, phone, otpHash(challengeId, code), config.otpTtlSeconds, clientIp(req)]);
@@ -33,7 +45,10 @@ export async function authRoutes(app: FastifyInstance, run: Runner, svc: Service
   app.post('/api/auth/otp/verify', strict, async (req, reply) => {
     const body = z.object({ challengeId: uuid, code: z.string().regex(/^\d{6}$/, 'must be 6 digits') }).parse(req.body);
     const token = newSessionToken();
-    const r = await run.open(req, async (tx, tenant, meta) => {
+    const r = req.operator ? await run.openOperator(req, async (tx, operator) => one(tx,
+      'select * from auth_api.operator_otp_verify($1, $2, $3, $4, $5, $6, $7)',
+      [operator.id, body.challengeId, otpHash(body.challengeId, body.code), tokenHash(token), config.sessionDays,
+        clientIp(req), String(req.headers['user-agent'] ?? '')])) : await run.open(req, async (tx, tenant, meta) => {
       const v = await one(tx, 'select * from auth_api.otp_verify($1, $2, $3, $4, $5, $6, $7)',
         [tenant.id, body.challengeId, otpHash(body.challengeId, body.code), tokenHash(token), config.sessionDays,
           clientIp(req), String(req.headers['user-agent'] ?? '')]);
@@ -57,7 +72,8 @@ export async function authRoutes(app: FastifyInstance, run: Runner, svc: Service
 
   app.post('/api/auth/signout', async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
-    if (token) await run.open(req, async (tx, _t, meta) => {
+    if (token && req.operator) await run.openOperator(req, tx => tx.query('select auth_api.session_revoke($1)', [tokenHash(token)]));
+    else if (token) await run.open(req, async (tx, _t, meta) => {
       await tx.query('select auth_api.session_revoke($1)', [tokenHash(token)]);
       await writeAudit(tx, null, meta, 'auth.signed_out', 'session', null, 'Signed out');
     });

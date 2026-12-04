@@ -1,0 +1,184 @@
+// "What needs me now": the items each role's home leads with, most urgent first.
+//
+// Every item that runs against time carries a clock (see services/sla.ts): jobs against their fix
+// target, planned checks against the end of their window. Everything here is read with the person's
+// own permissions, exactly as on the full screens.
+import type { FastifyInstance } from 'fastify';
+import { onShift, type Actor } from '../actor.ts';
+import type { Ctx, Runner, Services } from '../app.ts';
+import { many, one, type Tx } from '../db.ts';
+import { myHomes, IN_SCOPE, PLACE, routineDays, seeScopes, visibleRoutines } from '../services/operations.ts';
+import { localNow, zonedInstant } from '../services/schedule.ts';
+import { clock, jobClocks, RESPONDED_AT, siteScorecard, siteSla, type Clock, type Sla } from '../services/sla.ts';
+import { siteBrand } from './community.ts';
+
+export type NowItem = { type: 'job' | 'check' | 'approval'; id: string; ref: string | null; title: string; place: string | null;
+  who: string | null; status: string; priority?: string; kind?: string; category?: string; clock: Clock | null; response?: Clock | null;
+  to: string; needs?: any };
+
+const OPEN = ['new', 'open', 'in_progress', 'on_hold'];
+const STATE_ORDER: Record<string, number> = { late: 0, risk: 1, ok: 2, missed: 3, met: 4 };
+const urgency = (a: NowItem, b: NowItem) => {
+  const sa = a.clock ? STATE_ORDER[a.clock.state] : 5, sb = b.clock ? STATE_ORDER[b.clock.state] : 5;
+  return sa - sb || (a.clock?.minutesLeft ?? 1e9) - (b.clock?.minutesLeft ?? 1e9) || a.title.localeCompare(b.title);
+};
+
+type JobFilter = { assignedTo?: string; raisedBy?: string; scopes?: string[] | null; kinds?: string[]; unassignedOnly?: boolean; includeDone?: boolean };
+
+async function jobs(tx: Tx, sla: Sla, f: JobFilter): Promise<NowItem[]> {
+  const statuses = f.includeDone ? [...OPEN, 'done'] : OPEN;
+  const rows = await many(tx, `select w.id, w.ref, w.title, w.kind, w.category, w.priority, w.status, w.created_at, w.completed_at,
+      ${RESPONDED_AT()} as responded_at, ${PLACE()} as place, u.label as unit, ap.full_name as assignee
+    from app.work_orders w join app.property_nodes n on n.tenant_id = w.tenant_id and n.id = w.node_id
+    left join app.units u on u.tenant_id = w.tenant_id and u.id = w.unit_id
+    left join app.people ap on ap.tenant_id = w.tenant_id and ap.id = w.assignee_person_id
+   where w.status = any ($1)
+     and ($2::uuid is null or w.assignee_person_id = $2)
+     and ($3::uuid is null or w.raised_by = $3)
+     and ($5::boolean is false or ${IN_SCOPE(4)})
+     and ($6::text[] is null or w.kind = any ($6))
+     and (not $7 or w.assignee_person_id is null)
+   order by w.created_at limit 200`,
+    [statuses, f.assignedTo ?? null, f.raisedBy ?? null, f.scopes ?? null, f.scopes !== undefined, f.kinds ?? null, !!f.unassignedOnly]);
+  return rows.map(w => {
+    const c = jobClocks(sla, w);
+    return { type: 'job', id: w.id, ref: w.ref, title: w.title, place: w.unit ? `${w.unit}, ${w.place}` : w.place, who: w.assignee,
+      status: w.status, priority: w.priority, kind: w.kind, category: w.category,
+      clock: w.status === 'done' ? null : c.fix, response: w.assignee ? null : c.response, to: `/work/orders/${w.id}` } as NowItem;
+  });
+}
+
+async function checksToday(tx: Tx, actor: Actor, tz: string, category?: string[]) {
+  const now = { tz, ...localNow(tz) };
+  const routines = (await visibleRoutines(tx, actor)).filter(r => !category || category.includes(r.category));
+  const rows = await routineDays(tx, routines, now.day, now.day, now);
+  return rows.map(r => {
+    // A planned check runs against the end of its window, or the end of the day.
+    const start = zonedInstant(now.day, r.start_time ?? '00:00', tz), end = zonedInstant(now.day, r.end_time ?? '23:59', tz);
+    const minutes = Math.max(1, Math.round((end.getTime() - start.getTime()) / 60_000));
+    const done = r.status === 'done' ? new Date(r.check?.performed_at ?? r.check?.recorded_at ?? end) : null;
+    const c = r.status === 'upcoming' ? null : clock(start, minutes, done);
+    return { type: 'check', id: `${r.routine_id}/${r.day}`, ref: r.ref, title: r.title, place: r.place, who: r.assignee,
+      status: r.status, category: r.category, clock: r.status === 'missed' && c ? { ...c, state: 'late' } : c,
+      to: `/work/routines/${r.routine_id}`, needs: { ...r.needs, start: r.start_time, end: r.end_time, routineId: r.routine_id, day: r.day,
+        mine: r.assignee_id === actor.personId || r.backup_id === actor.personId } } as NowItem;
+  });
+}
+
+async function myVotes(tx: Tx, personId: string): Promise<NowItem[]> {
+  const rows = await many(tx, `select r.id, r.ref, r.title, r.amount_paise, r.created_at, p.full_name as proposer
+      from app.approval_requests r
+      join app.approval_stage_voters v on v.tenant_id = r.tenant_id and v.request_id = r.id and v.stage_no = r.current_stage
+      left join app.approval_votes x on x.tenant_id = v.tenant_id and x.request_id = v.request_id and x.stage_no = v.stage_no and x.person_id = v.person_id
+      left join app.people p on p.tenant_id = r.tenant_id and p.id = r.proposer_person_id
+     where r.status = 'pending' and v.person_id = $1 and x.vote is null order by r.created_at`, [personId]);
+  return rows.map(r => ({ type: 'approval', id: r.id, ref: r.ref, title: r.title, place: null, who: r.proposer, status: 'waiting',
+    clock: null, to: `/approvals/${r.id}`, needs: { amountPaise: r.amount_paise, raisedAt: r.created_at } } as NowItem));
+}
+
+// The operator's people on this site, and who should be on shift now. (Attendance against the roster
+// arrives with the workforce module; until then this is the roster of who is expected.)
+async function staffOnDuty(tx: Tx) {
+  const rows = await many(tx, `select p.id, p.full_name, r.name as role, r.key as role_key, s.name as shift,
+      to_char(s.starts_at, 'HH24:MI') as starts, to_char(s.ends_at, 'HH24:MI') as ends, s.grace_minutes,
+      extract(hour from now() at time zone t.timezone)::int * 60 + extract(minute from now() at time zone t.timezone)::int as local_min
+    from app.memberships m join app.people p on p.tenant_id = m.tenant_id and p.id = m.person_id and p.archived_at is null
+    join app.roles r on r.tenant_id = m.tenant_id and r.id = m.role_id
+    join app.tenants t on t.id = m.tenant_id
+    left join app.shifts s on s.tenant_id = m.tenant_id and s.id = m.shift_id
+   where m.status = 'active' and m.contract_id is not null order by r.name, p.full_name`);
+  return rows.map(r => ({ id: r.id, name: r.full_name, role: r.role, roleKey: r.role_key, shift: r.shift ? `${r.shift} ${r.starts}–${r.ends}` : null,
+    onShift: r.shift ? onShift(r.local_min, r.starts, r.ends, 0) : true }));
+}
+
+export async function nowFor(c: Ctx) {
+  const { tx, actor } = c;
+  const homes = await myHomes(tx, actor.personId);
+  const premises = await one(tx, `select count(*)::int as n from app.organisation_people where person_id = $1 and ends_on is null`, [actor.personId]);
+  const home = actor.home({ homes: homes.length > 0, premises: (premises?.n ?? 0) > 0 });
+  const tz = (await one(tx, `select timezone from app.tenants`))!.timezone as string;
+  const local = localNow(tz);
+  const brand = await siteBrand(tx);
+  const sla = await siteSla(tx);
+  const out: Record<string, any> = { home, today: local.day, minute: local.minute, site: brand.siteName,
+    operator: brand.operator ? { name: brand.operator.name, contractRef: brand.operator.contract_ref, client: brand.operator.client } : null,
+    duty: actor.duty, items: [] as NowItem[] };
+  if (home === 'off_duty') return out;
+  const scopes = actor.canAnywhere('operations.view') || actor.canAnywhere('operations.manage') ? seeScopes(actor) : undefined;
+  const add = (xs: NowItem[]) => (out.items as NowItem[]).push(...xs);
+
+  switch (home) {
+    case 'gate': {
+      const patrols = await checksToday(tx, actor, tz);
+      add(patrols);
+      add(await jobs(tx, sla, { raisedBy: actor.personId }));
+      out.counts = { patrolsDone: patrols.filter(p => p.status === 'done').length, patrols: patrols.length };
+      break;
+    }
+    case 'rounds': {
+      const rounds = await checksToday(tx, actor, tz);
+      add(rounds);
+      add(await jobs(tx, sla, { raisedBy: actor.personId }));
+      out.counts = { roundsDone: rounds.filter(p => p.status === 'done').length, rounds: rounds.length };
+      break;
+    }
+    case 'jobs': {
+      const mine = await jobs(tx, sla, { assignedTo: actor.personId });
+      const checks = (await checksToday(tx, actor, tz)).filter(x => x.needs?.mine);
+      add(mine); add(checks);
+      out.counts = { jobs: mine.length, late: mine.filter(j => j.clock?.state === 'late').length, checks: checks.length,
+        checksDone: checks.filter(x => x.status === 'done').length };
+      break;
+    }
+    case 'team': {
+      const checks = await checksToday(tx, actor, tz);
+      const work = await jobs(tx, sla, { scopes });
+      add(checks.filter(x => ['missed', 'due', 'blocked'].includes(x.status)));
+      add(work.filter(j => j.clock?.state === 'late' || j.clock?.state === 'risk' || !j.who));
+      out.staff = await staffOnDuty(tx);
+      out.counts = { checks: checks.length, checksDone: checks.filter(x => x.status === 'done').length,
+        missed: checks.filter(x => x.status === 'missed').length, unassigned: work.filter(j => !j.who).length,
+        late: work.filter(j => j.clock?.state === 'late').length };
+      break;
+    }
+    case 'inbox': {
+      const work = await jobs(tx, sla, { scopes, kinds: ['request', 'incident'] });
+      add(work);
+      out.counts = { open: work.length, unassigned: work.filter(j => !j.who).length, late: work.filter(j => j.clock?.state === 'late').length,
+        risk: work.filter(j => j.clock?.state === 'risk').length };
+      break;
+    }
+    case 'site': {
+      const work = await jobs(tx, sla, { scopes, includeDone: true });
+      add(work.filter(j => j.status !== 'done' && (j.clock?.state === 'late' || j.clock?.state === 'risk' || !j.who)));
+      add(await myVotes(tx, actor.personId));
+      out.scorecard = await siteScorecard(tx);
+      out.steps = { raised: work.filter(j => !j.who && j.status !== 'done').length,
+        assigned: work.filter(j => j.who && ['new', 'open'].includes(j.status)).length,
+        inProgress: work.filter(j => ['in_progress', 'on_hold'].includes(j.status)).length,
+        toCheck: work.filter(j => j.status === 'done').length };
+      out.staff = await staffOnDuty(tx);
+      break;
+    }
+    case 'decisions':
+    case 'money': {
+      add(await myVotes(tx, actor.personId));
+      if (actor.canAnywhere('operations.view')) out.scorecard = await siteScorecard(tx);
+      out.counts = { pendingApprovals: (await one(tx, `select count(*)::int as n from app.approval_requests where status = 'pending'`))?.n ?? 0 };
+      break;
+    }
+    case 'premises':
+    case 'my_home': {
+      add(await jobs(tx, sla, { raisedBy: actor.personId, includeDone: true }));
+      add(await myVotes(tx, actor.personId));
+      out.counts = { homes: homes.length };
+      break;
+    }
+  }
+  out.items = (out.items as NowItem[]).sort(urgency).slice(0, 60);
+  return out;
+}
+
+export async function nowRoutes(app: FastifyInstance, run: Runner, _svc: Services) {
+  app.get('/api/now', async req => run.auth(req, nowFor));
+}

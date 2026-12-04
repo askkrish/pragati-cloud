@@ -150,16 +150,22 @@ export async function peopleRoutes(app: FastifyInstance, run: Runner, _svc: Serv
     actor.require('members.manage');
     const q = z.object({ status: z.enum(['active', 'disabled', 'all']).default('active'), role: uuid.optional() }).parse(req.query);
     return many(tx, `select m.id, m.status, m.created_at, m.disabled_at, p.id as person_id, p.full_name, p.phone_e164,
-        p.user_id is not null as has_signed_in, r.id as role_id, r.name as role, n.id as scope_id, n.name as scope
+        p.user_id is not null as has_signed_in, r.id as role_id, r.name as role, n.id as scope_id, n.name as scope,
+        c.ref as contract, o.name as operator, s.name as shift
       from app.memberships m join app.people p on p.tenant_id = m.tenant_id and p.id = m.person_id
       join app.roles r on r.tenant_id = m.tenant_id and r.id = m.role_id
       left join app.property_nodes n on n.tenant_id = m.tenant_id and n.id = m.scope_node_id
+      left join app.service_contracts c on c.id = m.contract_id
+      left join app.operators o on o.id = c.operator_id
+      left join app.shifts s on s.tenant_id = m.tenant_id and s.id = m.shift_id
       where ($1 = 'all' or m.status = $1) and ($2::uuid is null or m.role_id = $2) and p.archived_at is null
       order by r.name, lower(p.full_name)`, [q.status, q.role ?? null]);
   }));
 
   app.post('/api/members', async req => run.auth(req, async ({ tx, actor, audit }) => {
-    const b = z.object({ personId: uuid, roleId: uuid, scopeNodeId: uuid.nullable().optional() }).parse(req.body);
+    const b = z.object({ personId: uuid, roleId: uuid, scopeNodeId: uuid.nullable().optional(),
+      // An operator's staff member works under a contract covering this site, and may be limited to a shift.
+      contractId: uuid.nullable().optional(), shiftId: uuid.nullable().optional() }).parse(req.body);
     const node = b.scopeNodeId ? await getNode(tx, b.scopeNodeId) : null;
     actor.require('members.manage', node);
     const role = await one(tx, `select * from app.roles where id = $1 and archived_at is null`, [b.roleId]) ?? notFound('That role');
@@ -167,11 +173,19 @@ export async function peopleRoutes(app: FastifyInstance, run: Runner, _svc: Serv
     const person = await one(tx, `select id, full_name, phone_e164 from app.people where id = $1 and archived_at is null`, [b.personId])
       ?? notFound('That person');
     if (!person.phone_e164) fail(400, `Add a mobile number for ${person.full_name} first; it is how they sign in.`);
-    const m = await one(tx, `insert into app.memberships (person_id, role_id, scope_node_id) values ($1, $2, $3)
-      on conflict (tenant_id, person_id, role_id, scope_node_id) do update set status = 'active', disabled_at = null
-      returning *`, [person.id, role.id, node?.id ?? null]);
+    const contract = b.contractId ? await one(tx, `select c.ref, o.name as operator from app.contract_sites cs
+        join app.service_contracts c on c.operator_id = cs.operator_id and c.id = cs.contract_id
+        join app.operators o on o.id = cs.operator_id where cs.contract_id = $1`, [b.contractId])
+      ?? notFound('That contract') : null;
+    const shift = b.shiftId ? await one(tx, `select name from app.shifts where id = $1 and archived_at is null`, [b.shiftId])
+      ?? notFound('That shift') : null;
+    const m = await one(tx, `insert into app.memberships (person_id, role_id, scope_node_id, contract_id, shift_id) values ($1, $2, $3, $4, $5)
+      on conflict (tenant_id, person_id, role_id, scope_node_id) do update set status = 'active', disabled_at = null,
+        contract_id = excluded.contract_id, shift_id = excluded.shift_id
+      returning *`, [person.id, role.id, node?.id ?? null, b.contractId ?? null, b.shiftId ?? null]);
     await audit('member.granted', 'membership', m.id,
-      `${person.full_name} given ${role.name}${node ? ` for ${node.name}` : ''}`, { roleId: role.id, scope: node?.id ?? null });
+      `${person.full_name} given ${role.name}${node ? ` for ${node.name}` : ''}${contract ? ` under ${contract.operator}'s contract ${contract.ref}` : ''}${shift ? `, ${shift.name} shift` : ''}`,
+      { roleId: role.id, scope: node?.id ?? null, contractId: b.contractId ?? null, shiftId: b.shiftId ?? null });
     return m;
   }));
 

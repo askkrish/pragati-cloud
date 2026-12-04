@@ -33,11 +33,14 @@ export async function nodeRef(tx: Tx, id: string) {
     ?? notFound('That location');
 }
 
-// Homes the person owns or lives in now.
+// Homes the person owns or lives in now, and the offices and shops of the company they look after.
 export async function myHomes(tx: Tx, personId: string) {
   return many(tx, `select u.id, u.label, u.node_id from app.units u where u.archived_at is null and u.id in (
       select unit_id from app.ownerships where person_id = $1 and ends_on is null
-      union select unit_id from app.occupancies where person_id = $1 and ends_on is null)`, [personId]);
+      union select unit_id from app.occupancies where person_id = $1 and ends_on is null
+      union select ou.unit_id from app.organisation_units ou
+        join app.organisation_people op on op.tenant_id = ou.tenant_id and op.organisation_id = ou.organisation_id
+       where op.person_id = $1 and op.position = 'admin' and op.ends_on is null and ou.ends_on is null)`, [personId]);
 }
 
 export type RoutineRow = { routine_id: string; ref: string; title: string; category: string; place: string; node_id: string;

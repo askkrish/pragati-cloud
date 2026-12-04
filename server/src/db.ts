@@ -30,7 +30,27 @@ export async function withTenant<T>(pool: pg.Pool, tenantId: string, fn: (tx: Tx
   const client = await pool.connect();
   try {
     await client.query('begin');
-    await client.query(`select set_config('app.tenant_id', $1, true), set_config('statement_timeout', '15s', true)`, [tenantId]);
+    await client.query(`select set_config('app.tenant_id', $1, true), set_config('app.operator_id', '', true),
+      set_config('statement_timeout', '15s', true)`, [tenantId]);
+    const result = await fn(client);
+    await client.query('commit');
+    return result;
+  } catch (e) {
+    await client.query('rollback').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+// An operator's office (the portfolio) runs bound to the operator, with no site selected. The two
+// settings are never set together.
+export async function withOperator<T>(pool: pg.Pool, operatorId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    await client.query(`select set_config('app.operator_id', $1, true), set_config('app.tenant_id', '', true),
+      set_config('statement_timeout', '15s', true)`, [operatorId]);
     const result = await fn(client);
     await client.query('commit');
     return result;

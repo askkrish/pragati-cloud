@@ -16,6 +16,9 @@ export const config = {
   host: env.HOST ?? '0.0.0.0',
   appDatabaseUrl: required('DATABASE_URL_APP', 'postgres://pragati_web:pragati-dev-only@localhost:5433/pragati_dev'),
   baseDomain: (env.PRAGATI_BASE_DOMAIN ?? 'localhost').toLowerCase(),
+  // The pilot's single shared address. There, visitors may pick any demo site or demo operator to look
+  // at (a cookie remembers the choice); real communities are never reachable this way.
+  demoHost: (env.PRAGATI_DEMO_HOST ?? '').toLowerCase(),
   secret: required('PRAGATI_SECRET', 'dev-secret-not-for-production-use-0000000000'),
   sessionDays: Number(env.PRAGATI_SESSION_DAYS ?? 30),
   idleDays: Number(env.PRAGATI_IDLE_DAYS ?? 7),
