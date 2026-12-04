@@ -8,6 +8,8 @@ import { balances, duesByUnit, financeToday } from '../services/ledger.ts';
 import { IN_SCOPE, isStaff, nodeRef, routineDays, seeScopes, visibleRoutines } from '../services/operations.ts';
 import { addDays, localNow } from '../services/schedule.ts';
 import { getAs } from '../services/internal.ts';
+import { agmDraft, contractFor } from '../services/reports.ts';
+import { measures, rangeCard, trend } from '../services/scorecard.ts';
 import { date, idParam, text, uuid, z } from './z.ts';
 
 type Who = { homes: string[][]; owner: boolean; committee: boolean; staff: boolean; finance: boolean; actor: Actor };
@@ -309,6 +311,26 @@ export async function noticeRoutes(app: FastifyInstance, run: Runner, _svc: Serv
       out.notices = (await one(tx, `select count(*)::int as n from app.notices where withdrawn_at is null and publish_at::date between $1 and $2`, [start, end]))!.n;
       out.documents = (await one(tx, `select count(*)::int as n from app.documents where created_at::date between $1 and $2`, [start, end]))!.n;
       out.finance = w.finance;
+      // For the AGM: the year's scorecard month by month, the operator's contract and invoices, and a
+      // draft agenda and resolutions.
+      const lastMonth = end.slice(0, 8) + '01';
+      const contract = await contractFor(tx, lastMonth);
+      if (isStaff(actor) || w.committee) {
+        const year = await rangeCard(tx, start, end, { money: false });
+        const count = (Number(end.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(start.slice(5, 7)) + 1;
+        out.scorecard = { year: { ...year, measures: measures(year) }, months: await trend(tx, lastMonth, count) };
+        out.contract = contract && { ref: contract.ref, title: contract.title, operator: contract.operator, services: contract.services,
+          startsOn: contract.startsOn, endsOn: contract.endsOn };
+      }
+      if (contract && w.finance) out.operatorInvoices = await many(tx, `select ref, month::text as month, status, fee_paise, credit_paise, gst_paise, total_paise,
+          paid_on::text as paid_on from app.operator_invoices where contract_id = $1 and month between $2 and $3 and status <> 'cancelled' order by month`,
+        [contract.id, start, end]);
+      if (w.committee) {
+        const auditor = await one(tx, `select p.full_name from app.memberships m join app.roles r on r.tenant_id = m.tenant_id and r.id = m.role_id and r.key = 'auditor'
+          join app.people p on p.tenant_id = m.tenant_id and p.id = m.person_id where m.status = 'active' order by m.created_at limit 1`);
+        out.agm = agmDraft({ legal: out.community.legal_name, label: out.label, nextLabel: `${fy + 1}–${String(fy + 2).slice(2)}`, start, end: endFull,
+          complete: out.complete, auditor: auditor?.full_name ?? null, contract: contract && { ref: contract.ref, title: contract.title, operator: contract.operator, endsOn: contract.endsOn } });
+      }
       return out;
     });
     if (base.finance) {

@@ -15,6 +15,7 @@ import { creditNote, monthWords } from '../server/src/routes/invoices.ts';
 import { post, reverse } from '../server/src/services/ledger.ts';
 import { addDays, localNow, zonedInstant } from '../server/src/services/schedule.ts';
 import { categoriesFor, periodScore, serviceCredit } from '../server/src/services/sla.ts';
+import { historyStart } from './history.ts';
 
 const TZ = 'Asia/Kolkata';
 const CAMPUS = 'riverside-commons';
@@ -326,7 +327,7 @@ const FACILITIES: { name: string; kind: string; place: string; openTo: string[];
 ];
 
 async function campusBookings(tx: Tx) {
-  const today = localNow(TZ).day;
+  const today = localNow(TZ).day, start = historyStart(today);
   const ppl = new Map((await many(tx, `select id, full_name from app.people`)).map(p => [p.full_name as string, p.id as string]));
   const unit = async (label: string) => (await one(tx, `select id, node_id from app.units where label = $1`, [label]))!;
   const recv = (await one(tx, `select id from app.ledger_accounts where system_key = 'receivables'`))!.id;
@@ -334,30 +335,10 @@ async function campusBookings(tx: Tx) {
   const held = (await one(tx, `select id from app.ledger_accounts where system_key = 'deposits_held'`))!.id;
   const desk = actorFor(ppl.get('Nisha Fernandes')!, 'Nisha Fernandes', ['bookings.manage']);
   const fac = new Map<string, any>();
-  if (!await one(tx, `select 1 from app.facilities where bookable limit 1`)) {
-    for (const f of FACILITIES) {
-      const n = (await one(tx, `select id from app.property_nodes where name = $1`, [f.place]))!.id;
-      await tx.query(`insert into app.facilities (node_id, name, kind, bookable, capacity, open_to, opens_at, closes_at, slot_minutes, max_hours, days_ahead, per_month,
-          fee_paise, fee_per, deposit_paise, needs_approval, cancel_hours, rules) values ($1, $2, $3, true, $4, $5, $6, $7, 60, $8, 30, $9, $10, $11, $12, $13, $14, $15)
-        on conflict (tenant_id, name) do update set bookable = true`,
-        [n, f.name, f.kind, f.capacity, f.openTo, f.opens, f.closes, f.max, f.perMonth, f.fee, f.feePer, f.deposit, f.approval, f.cancel, f.rules]);
-    }
-    for (const f of await many(tx, `select * from app.facilities where bookable`)) fac.set(f.name, f);
-    // The last four weeks and the next ten days.
-    const homes = await many(tx, `select u.id, u.label, u.node_id, coalesce((select o.person_id from app.ownerships o where o.unit_id = u.id and o.ends_on is null limit 1),
-        (select oc.person_id from app.occupancies oc where oc.unit_id = u.id and oc.ends_on is null limit 1)) as person
-      from app.units u join app.unit_types t on t.tenant_id = u.tenant_id and t.id = u.unit_type_id where t.space_use = 'home'`).then(r => r.filter(x => x.person));
-    const offices = [['O-301', 'Kavitha Iyer'], ['O-201', 'Rekha Pillai'], ['O-404', 'Mohan Rao']];
-    const plan: [string, string, number, number, string, string][] = [];   // facility, day, start hour, hours, unit label, person
-    for (let d = -28; d <= 10; d++) {
-      const day = addDays(today, d), dow = new Date(day + 'T00:00:00Z').getUTCDay();
-      if ((dow === 6 || dow === 0) && d !== 0) { const h = homes[between(0, homes.length - 1)]; plan.push(['Clubhouse party hall', day, between(17, 18), 4, h.label, h.person]); }
-      for (let k = 0, n = between(0, 2); k < n; k++) { const h = homes[between(0, homes.length - 1)]; plan.push(['Tennis court', day, between(6, 8) + k * 11, 1, h.label, h.person]); }
-      if (rand() < 0.5) { const h = homes[between(0, homes.length - 1)]; plan.push(['Badminton court', day, between(18, 20), 1, h.label, h.person]); }
-      if (dow >= 1 && dow <= 5 && rand() < 0.6) { const [l, p] = offices[between(0, 2)]; plan.push(['Meeting room, office block', day, between(10, 15), 2, l, ppl.get(p)!]); }
-    }
-    // Named bookings the demo people can find: Rahul's tennis tomorrow morning, Kavitha's meeting room tomorrow.
-    plan.push(['Tennis court', addDays(today, 1), 7, 1, 'A-504', ppl.get('Rahul Menon')!], ['Meeting room, office block', addDays(today, 1), 10, 2, 'O-301', ppl.get('Kavitha Iyer')!]);
+  const homesWithPeople = () => many(tx, `select u.id, u.label, u.node_id, coalesce((select o.person_id from app.ownerships o where o.unit_id = u.id and o.ends_on is null limit 1),
+      (select oc.person_id from app.occupancies oc where oc.unit_id = u.id and oc.ends_on is null limit 1)) as person
+    from app.units u join app.unit_types t on t.tenant_id = u.tenant_id and t.id = u.unit_type_id where t.space_use = 'home'`).then(r => r.filter(x => x.person));
+  const book = async (plan: [string, string, number, number, string, string][]) => {
     let made = 0;
     for (const [fname, day, hour, hours, label, person] of plan) {
       const f = fac.get(fname), u = await unit(label);
@@ -367,7 +348,9 @@ async function campusBookings(tx: Tx) {
       const cancelled = !future && rand() < 0.06;
       const fee = f.fee_per === 'hour' ? Number(f.fee_paise) * hours : Number(f.fee_paise);
       const ahead = addDays(day, -between(2, 9));
-      const created = ahead < addDays(today, -30) ? addDays(today, -30) : ahead > today ? today : ahead;
+      // A charged booking is made no earlier than 30 days back, so its charge never lands in a closed month.
+      const floor = fee + Number(f.deposit_paise) ? addDays(today, -30) : start;
+      const created = ahead < floor ? floor : ahead > today ? today : ahead;
       const ref = (await one(tx, `select app.next_ref('booking', 'BK') as ref`))!.ref;
       const b = (await one(tx, `insert into app.bookings (ref, facility_id, unit_id, person_id, starts_at, ends_at, status, fee_paise, deposit_paise, decided_by, decided_at,
           guests, purpose, created_at) values ($1, $2, $3, $4, $5, $6, 'confirmed', $7, $8, $9, $10, $11, $12, $13) returning id`,
@@ -395,7 +378,45 @@ async function campusBookings(tx: Tx) {
       }
       made++;
     }
+    return made;
+  };
+  if (!await one(tx, `select 1 from app.facilities where bookable limit 1`)) {
+    for (const f of FACILITIES) {
+      const n = (await one(tx, `select id from app.property_nodes where name = $1`, [f.place]))!.id;
+      await tx.query(`insert into app.facilities (node_id, name, kind, bookable, capacity, open_to, opens_at, closes_at, slot_minutes, max_hours, days_ahead, per_month,
+          fee_paise, fee_per, deposit_paise, needs_approval, cancel_hours, rules) values ($1, $2, $3, true, $4, $5, $6, $7, 60, $8, 30, $9, $10, $11, $12, $13, $14, $15)
+        on conflict (tenant_id, name) do update set bookable = true`,
+        [n, f.name, f.kind, f.capacity, f.openTo, f.opens, f.closes, f.max, f.perMonth, f.fee, f.feePer, f.deposit, f.approval, f.cancel, f.rules]);
+    }
+    for (const f of await many(tx, `select * from app.facilities where bookable`)) fac.set(f.name, f);
+    // The last four weeks and the next ten days.
+    const homes = await homesWithPeople();
+    const offices = [['O-301', 'Kavitha Iyer'], ['O-201', 'Rekha Pillai'], ['O-404', 'Mohan Rao']];
+    const plan: [string, string, number, number, string, string][] = [];   // facility, day, start hour, hours, unit label, person
+    for (let d = -28; d <= 10; d++) {
+      const day = addDays(today, d), dow = new Date(day + 'T00:00:00Z').getUTCDay();
+      if ((dow === 6 || dow === 0) && d !== 0) { const h = homes[between(0, homes.length - 1)]; plan.push(['Clubhouse party hall', day, between(17, 18), 4, h.label, h.person]); }
+      for (let k = 0, n = between(0, 2); k < n; k++) { const h = homes[between(0, homes.length - 1)]; plan.push(['Tennis court', day, between(6, 8) + k * 11, 1, h.label, h.person]); }
+      if (rand() < 0.5) { const h = homes[between(0, homes.length - 1)]; plan.push(['Badminton court', day, between(18, 20), 1, h.label, h.person]); }
+      if (dow >= 1 && dow <= 5 && rand() < 0.6) { const [l, p] = offices[between(0, 2)]; plan.push(['Meeting room, office block', day, between(10, 15), 2, l, ppl.get(p)!]); }
+    }
+    // Named bookings the demo people can find: Rahul's tennis tomorrow morning, Kavitha's meeting room tomorrow.
+    plan.push(['Tennis court', addDays(today, 1), 7, 1, 'A-504', ppl.get('Rahul Menon')!], ['Meeting room, office block', addDays(today, 1), 10, 2, 'O-301', ppl.get('Kavitha Iyer')!]);
+    const made = await book(plan);
     console.log(`  Riverside Commons: ${made} facility bookings`);
+  }
+  // Before the first booking, back to the start of the history: the courts only. They are free, so
+  // nothing is posted into months whose books are closed.
+  const firstDay = (await one(tx, `select min((starts_at at time zone 'Asia/Kolkata')::date)::text as d from app.bookings`))?.d as string | null;
+  if (firstDay && firstDay > addDays(start, 3)) {
+    if (!fac.size) for (const f of await many(tx, `select * from app.facilities where bookable`)) fac.set(f.name, f);
+    const homes = await homesWithPeople();
+    const plan: [string, string, number, number, string, string][] = [];
+    for (let day = start; day < firstDay; day = addDays(day, 1)) {
+      for (let k = 0, n = between(0, 2); k < n; k++) { const h = homes[between(0, homes.length - 1)]; plan.push(['Tennis court', day, between(6, 8) + k * 11, 1, h.label, h.person]); }
+      if (rand() < 0.5) { const h = homes[between(0, homes.length - 1)]; plan.push(['Badminton court', day, between(18, 20), 1, h.label, h.person]); }
+    }
+    console.log(`  Riverside Commons: ${await book(plan)} earlier court bookings`);
   }
   // Always one party hall request waiting for the desk: Farida's, on the next free Saturday evening.
   const hall = await one(tx, `select * from app.facilities where name = 'Clubhouse party hall'`);

@@ -7,16 +7,29 @@ import type { Community } from '../main.tsx';
 import { Brand } from '../main.tsx';
 import { ErrorNote, Link, Loading, Sheet, useAction, useApi, usePath } from '../ui.tsx';
 import { Kpi } from './Homes.tsx';
+import { OperatorReport, OperatorSitePage } from './Scorecard.tsx';
 import { SignIn } from './SignIn.tsx';
 
 type Site = { id: string; name: string; city: string | null; client: string; contractRef: string; fixPct: number | null; responsePct: number | null;
   plannedPct: number | null; plannedMissed: number; openJobs: number; lateJobs: number; atRiskJobs: number; raised: number; contractStaff: number;
-  jobsMeasured: number; score: number | null; services: string[] };
-type Portfolio = { operator: string; sites: Site[]; renewals: { ref: string; title: string; client: string; endsOn: string; daysLeft: number; due: boolean }[];
+  jobsMeasured: number; score: number | null; services: string[]; feePaise: number | null; lastMonth: Month | null; thisMonth: Month;
+  invoice: { ref: string; status: string; totalPaise: number } | null };
+type Month = { month: string; label: string; partial: boolean; met: number; measured: number; short: number; creditPct: number; creditPaise: number | null;
+  measures: { key: string; label: string; value: number | null; target: number; met: boolean | null }[] };
+type Portfolio = { operator: string; sites: Site[]; exceptions: { site: string | null; siteId: string | null; tone: 'late' | 'risk'; text: string; to: string }[]; renewals: { ref: string; title: string; client: string; endsOn: string; daysLeft: number; due: boolean }[];
   contracts: { ref: string; title: string; client: string; status: string; live: boolean; startsOn: string; endsOn: string | null; services: string[]; sites: number }[] };
 
 const pct = (v: number | null) => v === null ? '–' : `${v.toLocaleString('en-IN', { maximumFractionDigits: 1 })}%`;
 const tone = (v: number | null) => v === null ? '' : v >= 95 ? 't-ok' : v >= 85 ? 't-risk' : 't-late';
+
+// A month in a cell: how many targets were met, and the service credit it earns the client.
+function MonthCell({ m }: { m: Month | null }) {
+  if (!m) return <span className="quiet">–</span>;
+  if (!m.measured) return <span className="quiet small">{t('nothing measured')}</span>;
+  const all = m.met === m.measured;
+  return <><b className={all ? 't-ok' : m.met >= m.measured - 1 ? 't-risk' : 't-late'}>{m.met} / {m.measured}</b> <span className="small quiet">{t('met')}</span>
+    {m.creditPct > 0 && <><br /><span className="small t-late">{m.creditPct}% {t('credit')}{m.creditPaise ? `, ${rupees(m.creditPaise)}` : ''}</span></>}</>;
+}
 
 export function OperatorApp({ community }: { community: Community }) {
   const [me, setMe] = useState<any | null | undefined>(undefined);
@@ -30,12 +43,15 @@ export function OperatorApp({ community }: { community: Community }) {
   const path = usePath().split('?')[0];
   if (me === undefined) return <main><Loading /></main>;
   if (!me) return <SignIn community={community} onSignedIn={load} />;
+  const site = /^\/sites\/([\w-]+)(\/report)?$/.exec(path);
+  // The monthly report prints on its own, without the office's menus.
+  if (site?.[2]) return <main className="print-main"><OperatorReport id={site[1]} /></main>;
   return <div className="frame">
     <header className="topbar"><Brand community={community} /><span className="spacer" />
       <button onClick={async () => { await api.post('/api/auth/signout'); location.href = '/'; }}>{t('Sign out')}</button></header>
     <nav className="nav" aria-label="Main">
       <div className="nav-brand"><Brand community={community} /></div>
-      <Link className="item" to="/" aria-current={path === '/' ? 'page' : undefined}><span>{t('Portfolio')}</span></Link>
+      <Link className="item" to="/" aria-current={path === '/' || path.startsWith('/sites/') ? 'page' : undefined}><span>{t('Portfolio')}</span></Link>
       <Link className="item" to="/invoices" aria-current={path.startsWith('/invoices') ? 'page' : undefined}><span>{t('Invoices')}</span></Link>
       <div className="nav-foot">
         <span>{me.person.name}</span>
@@ -43,7 +59,7 @@ export function OperatorApp({ community }: { community: Community }) {
         <span>Runs on Pragati Cloud</span>
       </div>
     </nav>
-    <main id="main">{community.isDemo && <p className="note demo-note">This is a demo. Every name, number and amount is made up.</p>}{path.startsWith('/invoices') ? <InvoicesPage /> : <PortfolioPage name={me.person.name} />}</main>
+    <main id="main">{community.isDemo && <p className="note demo-note">This is a demo. Every name, number and amount is made up.</p>}{path.startsWith('/invoices') ? <InvoicesPage /> : site ? <OperatorSitePage id={site[1]} /> : <PortfolioPage name={me.person.name} />}</main>
   </div>;
 }
 
@@ -51,34 +67,42 @@ function PortfolioPage({ name }: { name: string }) {
   const { data, loading, error } = useApi<Portfolio>('/api/operator/portfolio');
   if (error) return <p className="note error">{error}</p>;
   if (loading || !data) return <Loading what="the portfolio" />;
-  const measured = data.sites.filter(s => s.fixPct !== null);
-  const avg = measured.length ? Math.round(measured.reduce((a, s) => a + s.fixPct!, 0) / measured.length * 10) / 10 : null;
-  const below = data.sites.filter(s => s.score !== null && s.score < 95).length;
+  const last = data.sites.map(s => s.lastMonth).filter((m): m is Month => !!m);
+  const lastLabel = last[0]?.label ?? '';
+  const credits = last.reduce((a, m) => a + (m.creditPaise ?? 0), 0);
+  const metAll = last.filter(m => m.measured > 0 && m.met === m.measured).length;
   return <>
     <div className="page-top">
       <div><h1>{t('Portfolio')}</h1><p className="quiet">{data.operator} · {name} · {data.sites.length} sites under live contracts</p></div>
     </div>
     <div className="kpis">
       <Kpi label={t('Sites')} value={data.sites.length} note={`${data.contracts.filter(c => c.live).length} live contracts`} />
-      <Kpi label={t('Requests fixed within time')} value={pct(avg)} tone={avg === null ? undefined : avg >= 95 ? 'ok' : avg >= 85 ? 'risk' : 'late'} note="average of sites, last 30 days" />
-      <Kpi label={t('Sites below target')} value={below} tone={below ? 'risk' : 'ok'} note="target 95%" />
+      <Kpi label={`${t('Met every target')}, ${lastLabel}`} value={<>{metAll}<small> / {last.length}</small></>} tone={metAll === last.length ? 'ok' : 'risk'} note="sites" />
+      <Kpi label={`${t('Service credits earned')}, ${lastLabel}`} value={credits ? rupees(credits) : '₹0'} tone={credits ? 'late' : 'ok'} note="on today's figures; taken off this month's invoices" />
       <Kpi label={t('Renewals due')} value={data.renewals.filter(r => r.due).length} tone={data.renewals.some(r => r.due) ? 'risk' : undefined}
         note={data.renewals[0] ? `next: ${data.renewals[0].client}, ${data.renewals[0].daysLeft} days` : 'none'} />
     </div>
     <section className="group">
-      <header><h2>{t('Sites, weakest first')}</h2><span className="quiet small">Last 30 days, read straight off each site's jobs and planned checks, for the services under contract</span></header>
+      <header><h2>{t('Needs attention')}</h2></header>
+      {data.exceptions.length ? <div className="exceptions">{data.exceptions.map((e, i) => <Link key={i} to={e.to} className="exception">
+        <span className={`mark t-${e.tone}`} aria-hidden="true">{e.tone === 'late' ? '!' : '•'}</span>
+        <span>{e.site && <b>{e.site}: </b>}{e.text}</span></Link>)}</div>
+        : <p className="empty-line">{t('Nothing needs attention: every site met its targets last month.')}</p>}
+    </section>
+    <section className="group">
+      <header><h2>{t('Sites, weakest first')}</h2><span className="quiet small">For the services under contract; the service credit is on requests fixed in time and planned checks on time</span></header>
       <div className="table-wrap"><table className="grid">
-        <thead><tr><th>Site</th><th className="wide">Client</th><th className="num">Fixed in time</th><th className="num wide">Answered in time</th>
-          <th className="num">Planned on time</th><th className="num">Open jobs</th><th className="num wide">Staff</th></tr></thead>
+        <thead><tr><th>Site</th><th className="num">{lastLabel || t('Last month')}</th><th className="num wide">{t('This month so far')}</th>
+          <th className="num wide">{t('Fixed in time, 30 days')}</th><th className="num">{t('Open jobs')}</th><th className="wide">{t('Invoice')}</th></tr></thead>
         <tbody>{data.sites.map(s => <tr key={s.id}>
-          <td><b>{s.name}</b><br /><span className="small quiet">{[s.city, s.contractRef].filter(Boolean).join(' · ')}</span>
-            <br /><span className="small quiet">{s.services.includes('management') ? 'Runs the whole site' : `Measured on ${s.services.join(' and ')}`}</span></td>
-          <td className="wide">{s.client}</td>
-          <td className={`num ${tone(s.fixPct)}`}><b>{pct(s.fixPct)}</b><br /><span className="small quiet">{s.jobsMeasured} jobs</span></td>
-          <td className={`num wide ${tone(s.responsePct)}`}>{pct(s.responsePct)}</td>
-          <td className={`num ${tone(s.plannedPct)}`}>{pct(s.plannedPct)}{s.plannedMissed ? <><br /><span className="small quiet">{s.plannedMissed} missed</span></> : null}</td>
+          <td><Link to={`/sites/${s.id}`}><b>{s.name}</b></Link><span className="wide"><br /><span className="small quiet">{s.client} · {s.contractRef}</span>
+            <br /><span className="small quiet">{s.services.includes('management') ? 'Runs the whole site' : `Measured on ${s.services.join(' and ')}`}</span></span></td>
+          <td className="num"><MonthCell m={s.lastMonth} /></td>
+          <td className="num wide"><MonthCell m={s.thisMonth} /></td>
+          <td className={`num wide ${tone(s.fixPct)}`}>{pct(s.fixPct)}<br /><span className="small quiet">{s.jobsMeasured} jobs</span></td>
           <td className="num">{s.openJobs}{s.lateJobs ? <><br /><span className="small t-late">{s.lateJobs} late</span></> : null}</td>
-          <td className="num wide">{s.contractStaff}</td>
+          <td className="wide">{s.invoice ? <><span className={`pill ${STATE[s.invoice.status]?.[1] ?? 'p-off'}`}>{STATE[s.invoice.status]?.[0] ?? s.invoice.status}</span>
+            <br /><span className="small quiet">{s.invoice.ref}</span></> : s.feePaise ? <Link to="/invoices">{t('Raise')}</Link> : <span className="quiet">–</span>}</td>
         </tr>)}</tbody>
       </table></div>
       {!data.sites.length && <p className="empty-line">No sites are under a live contract.</p>}

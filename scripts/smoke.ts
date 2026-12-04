@@ -119,8 +119,22 @@ if (hasDemos && demos.json.places.some((p: any) => p.place === 'site:riverside-c
       await check('Campus: Buying', async () => { const r = await call('GET', '/api/buying'); return r.status === 200 && r.json.purchases.length && r.json.services.length ? true : `HTTP ${r.status}`; });
       await check('Campus: bookings desk', async () => { const r = await call('GET', '/api/bookings/desk'); return r.status === 200 && Array.isArray(r.json.upcoming) ? true : `HTTP ${r.status}`; });
     }
-    if (signedIn && label === 'Committee')
+    if (signedIn && label === 'Committee') {
       await check('Campus: closing the month', async () => { const r = await call('GET', '/api/finance/month'); return r.status === 200 && r.json.steps?.bills ? true : `HTTP ${r.status}`; });
+      // Phase 4, read only: the scorecard over two months of history, the monthly report and the AGM pack.
+      await check('Campus: scorecard with two months behind it', async () => {
+        const r = await call('GET', '/api/scorecard');
+        return r.status === 200 && r.json.trend.length >= 3 && r.json.summary.measured >= 4 ? true : `HTTP ${r.status}, ${r.json?.trend?.length} months`;
+      });
+      await check('Campus: the client\'s monthly report', async () => {
+        const r = await call('GET', '/api/reports/monthly');
+        return r.status === 200 && r.json.contract && r.json.credit && !r.json.partial ? true : `HTTP ${r.status}`;
+      });
+      await check('Campus: AGM pack with the year\'s scorecard and a draft agenda', async () => {
+        const r = await call('GET', '/api/packs/annual?fy=' + (new Date().getMonth() >= 3 ? new Date().getFullYear() : new Date().getFullYear() - 1));
+        return r.status === 200 && r.json.scorecard?.months?.length && r.json.agm?.agenda?.length ? true : `HTTP ${r.status}`;
+      });
+    }
     if (signedIn && label === 'Office admin')
       await check('Campus: an office\'s CAM bills', async () => list(await call('GET', '/api/my/bills')));
     if (signedIn && label === 'Owner') {
@@ -138,8 +152,13 @@ if (hasDemos && demos.json.places.some((p: any) => p.place === 'site:riverside-c
     if (!await signInAs('op:demo-fs', '+919000050100')) return 'could not sign in';
     const p = await call('GET', '/api/operator/portfolio');
     const inv = await call('GET', '/api/operator/invoices');
+    const site = p.json?.sites?.find((x: any) => x.services?.includes('management'));
+    const card = site ? await call('GET', `/api/operator/sites/${site.id}/scorecard`) : null;
+    const report = site ? await call('GET', `/api/operator/sites/${site.id}/report`) : null;
     await call('POST', '/api/auth/signout', {});
     if (inv.status !== 200 || !inv.json.invoices.length) return `invoices: HTTP ${inv.status}`;
+    if (!site?.lastMonth || !Array.isArray(p.json.exceptions)) return 'portfolio has no months';
+    if (card?.status !== 200 || report?.status !== 200 || !report.json.contract) return `site: HTTP ${card?.status}, report HTTP ${report?.status}`;
     return p.status === 200 && p.json.sites.length >= 1 ? true : `HTTP ${p.status}`;
   });
   await call('POST', '/api/public/demo', { place: 'site:riverside-commons' });

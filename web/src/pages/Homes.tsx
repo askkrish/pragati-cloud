@@ -277,7 +277,8 @@ function SiteHome() {
       <div className="actions"><Link to="/search" className="button">{t('Find')}</Link><Link to="/work/orders/new" className="button primary">{t('Raise a job')}</Link></div>
     </div>
     <DutyCard duty={n.myDuty} onChange={reload} />
-    {n.scorecard && <ScoreKpis s={n.scorecard} />}
+    {n.scorecard && <section className="group"><header><h2>{t('Last 30 days')}</h2><Link to="/scorecard">{t('Monthly scorecard')}</Link></header>
+      <ScoreKpis s={n.scorecard} /></section>}
     {(n.gate || n.roster) && <div className="kpis">
       {n.roster && <Kpi label={t('Staff in now')} value={n.roster.people.filter(p => ['present', 'late'].includes(p.state)).length}
         note={`${n.roster.people.filter(p => p.state === 'missing').length} ${t('not checked in')} · ${n.roster.people.filter(p => p.state === 'leave').length} ${t('on leave')}`}
@@ -327,7 +328,7 @@ function DecisionsHome() {
     </Group>
     {n.scorecard && <section className="group">
       <header><h2>{n.operator ? `${t('How')} ${n.operator.name} ${t('is doing')}` : t('How the site is doing')}</h2>
-        <Link to="/packs">{t('Reports')}</Link></header>
+        <span className="actions"><Link to="/scorecard">{t('Monthly scorecard')}</Link><Link to="/packs">{t('Reports')}</Link></span></header>
       <ScoreKpis s={n.scorecard} />
     </section>}
     <Group title={t('Notices')} link={{ to: '/notices', label: t('All notices') }} empty="No notices.">

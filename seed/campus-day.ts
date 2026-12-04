@@ -8,6 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { many, one, type Tx } from '../server/src/db.ts';
 import { addDays, localNow, zonedInstant } from '../server/src/services/schedule.ts';
+import { EARLY, historyStart, RECENT, steady } from './history.ts';
 
 const TZ = 'Asia/Kolkata';
 let s = 20261205;
@@ -109,29 +110,34 @@ async function rosterAhead(tx: Tx, ids: Map<string, string>) {
       [ids.get(who), addDays(today, d), sh ? shift.get(sh) : null, reason, by]);
 }
 
-// Check-ins for every shift that has started, mostly a few minutes early, now and then late; check-outs
-// as shifts end. Today's day guard is left to check in himself.
+// Check-ins for every shift that has started, mostly a few minutes early, now and then late, and now
+// and then not at all (a day off not put on the roster); check-outs as shifts end. Today's day guard
+// is left to check in himself. The days before the earliest check-in are filled once, back to the
+// start of the history.
 async function topUpAttendance(tx: Tx, ids: Map<string, string>) {
-  const today = localNow(TZ).day, now = Date.now();
+  const today = localNow(TZ).day, now = Date.now(), start = historyStart(today);
   const staff = await many(tx, `select m.person_id, p.full_name, s.id as shift_id, to_char(s.starts_at, 'HH24:MI') as starts, to_char(s.ends_at, 'HH24:MI') as ends
     from app.memberships m join app.people p on p.tenant_id = m.tenant_id and p.id = m.person_id and p.archived_at is null
     join app.shifts s on s.tenant_id = m.tenant_id and s.id = m.shift_id where m.status = 'active'`);
   const shifts = new Map((await many(tx, `select id, to_char(starts_at, 'HH24:MI') as starts, to_char(ends_at, 'HH24:MI') as ends from app.shifts`)).map(x => [x.id, x]));
-  const last = (await one(tx, `select max(day)::text as day from app.attendance`))?.day as string | null;
-  const from = last && last > addDays(today, -30) ? addDays(last, -1) : addDays(today, -30);
-  const changes = await many(tx, `select person_id, day::text as day, shift_id from app.roster_entries where day >= $1`, [from]);
+  const span = (await one(tx, `select min(day)::text as first, max(day)::text as last from app.attendance`))!;
+  const ranges: [string, string, number][] = [];
+  if (span.first && span.first > addDays(start, 1)) ranges.push([start, addDays(span.first, -1), EARLY.absent]);
+  ranges.push([span.last && span.last > start ? addDays(span.last, -1) : start, today, RECENT.absent]);
+  const changes = await many(tx, `select person_id, day::text as day, shift_id from app.roster_entries where day >= $1`, [start]);
   const end = (day: string, sh: any) => at(day, toMin(sh.ends) + (toMin(sh.ends) <= toMin(sh.starts) ? 1440 : 0));
   let added = 0;
-  for (let day = from; day <= today; day = addDays(day, 1)) {
+  for (const [from, to, absent] of ranges) for (let day = from; day <= to; day = addDays(day, 1)) {
     for (const p of staff) {
       if (day === today && p.full_name === DEMO_GUARD) continue;
+      if (day < today && steady(`${p.person_id}|${day}`) < absent) continue;
       const ch = changes.find(c => c.person_id === p.person_id && c.day === day);
       if (ch && !ch.shift_id) continue;
       const sh = shifts.get(ch?.shift_id ?? p.shift_id)!;
-      const start = at(day, toMin(sh.starts));
-      if (start.getTime() > now) continue;
+      const begins = at(day, toMin(sh.starts));
+      if (begins.getTime() > now) continue;
       const late = rand() < 0.06 ? between(4, 25) : 0;
-      const inAt = late ? plus(start, 10 + late) : plus(start, -between(2, 14));
+      const inAt = late ? plus(begins, 10 + late) : plus(begins, -between(2, 14));
       if (inAt.getTime() > now) continue;
       const out = plus(end(day, sh), between(2, 20));
       const jitter = () => (rand() - 0.5) * 0.0014;
@@ -163,7 +169,7 @@ async function topUpPatrolScans(tx: Tx) {
   const nfc = new Set((await many(tx, `select id from app.checkpoints where nfc_uid is not null`)).map(x => x.id));
   const checks = await many(tx, `select c.routine_id, c.occurrence_on::text as day, c.status, c.performed_at, c.recorded_by from app.routine_checks c
     where c.routine_id = any ($1) and c.occurrence_on >= $2
-      and not exists (select 1 from app.patrol_scans p where p.routine_id = c.routine_id and p.day = c.occurrence_on)`, [rounds.map(r => r.id), addDays(today, -30)]);
+      and not exists (select 1 from app.patrol_scans p where p.routine_id = c.routine_id and p.day = c.occurrence_on)`, [rounds.map(r => r.id), historyStart(today)]);
   let added = 0;
   for (const c of checks) {
     const r = rounds.find(x => x.id === c.routine_id)!;
@@ -196,13 +202,16 @@ async function topUpHandovers(tx: Tx, ids: Map<string, string>) {
     security: { Day: 'Murugan Sekar', Night: 'Selvam Rajan' }, housekeeping: { Day: 'Meena Kannan', Night: 'Valli Perumal' },
   };
   const signer: Record<string, string> = { Day: 'Joseph Dass', Night: 'Karthik Selvaraj' };
-  const last = (await one(tx, `select max(day)::text as day from app.shift_handovers`))?.day as string | null;
-  const from = last && last > addDays(today, -30) ? addDays(last, -1) : addDays(today, -30);
+  const start = historyStart(today);
+  const span = (await one(tx, `select min(day)::text as first, max(day)::text as last from app.shift_handovers`))!;
+  const ranges: [string, string][] = [];
+  if (span.first && span.first > addDays(start, 1)) ranges.push([start, addDays(span.first, -1)]);
+  ranges.push([span.last && span.last > start ? addDays(span.last, -1) : start, today]);
   // The night shift that ended most recently is the one the demo leaves open.
   const nightEnds = (day: string) => at(day, toMin(shift.get('Night')!.ends) + 1440);
   const openNight = nightEnds(addDays(today, -1)).getTime() <= now ? addDays(today, -1) : addDays(today, -2);
   let added = 0;
-  for (let day = from; day <= today; day = addDays(day, 1)) {
+  for (const [from, to] of ranges) for (let day = from; day <= to; day = addDays(day, 1)) {
     for (const name of ['Day', 'Night']) {
       const sh = shift.get(name)!;
       const ends = name === 'Night' ? nightEnds(day) : at(day, toMin(sh.ends));
@@ -261,21 +270,30 @@ async function topUpGate(tx: Tx, ids: Map<string, string>) {
   const livePairs = LIVE.map(l => `${l[1]}|${l[2]}`);
   const last = (await one(tx, `select max(requested_at) as at from app.gate_entries where not ((coalesce(visitor_name, '') || '|' || coalesce(company, '')) = any ($1))`,
     [livePairs]))?.at as Date | null;
-  const since = last ? new Date(last).getTime() : at(addDays(today, -30), 0).getTime();
-  const fromDay = addDays(localNow(TZ, new Date(since)).day, 0);
+  const start = historyStart(today);
+  const since = last ? new Date(last).getTime() : at(start, 0).getTime();
+  // [first day, last day, after, up to]: the days before the earliest visit are filled once, back to the
+  // start of the history; then the days since the last run.
+  const ranges: [string, string, number, number][] = [];
+  const first = (await one(tx, `select min(requested_at) as at from app.gate_entries where not ((coalesce(visitor_name, '') || '|' || coalesce(company, '')) = any ($1))`,
+    [livePairs]))?.at as Date | null;
+  if (first && localNow(TZ, new Date(first)).day > addDays(start, 1))
+    ranges.push([start, localNow(TZ, new Date(first)).day, at(start, 0).getTime() - 1, new Date(first).getTime() - 1]);
+  ranges.push([localNow(TZ, new Date(since)).day, today, since, now - 10 * 60_000]);
   // Standing passes for daily help, renewed monthly.
   const help: [string, string, string][] = [['A-702', 'Kamala', 'daily_help'], ['O-301', 'Raju (office assistant)', 'daily_help']];
-  const helpPass = new Map<string, string>();
+  const helpPass = new Map<string, string>(), helpFrom = new Map<string, number>();
   for (const [label, name, kind] of help) {
     const u = unit(label);
-    let p = await one(tx, `select id from app.gate_passes where unit_id = $1 and visitor_name = $2 and cancelled_at is null and valid_until > now() + interval '2 days'`, [u.id, name]);
+    let p = await one(tx, `select id, valid_from from app.gate_passes where unit_id = $1 and visitor_name = $2 and cancelled_at is null and valid_until > now() + interval '2 days'`, [u.id, name]);
     if (!p) p = await one(tx, `insert into app.gate_passes (unit_id, kind, visitor_name, code, valid_from, valid_until, multi_entry, created_by, note)
-        values ($1, $2, $3, $4, $5, $6, true, $7, 'Comes every morning') returning id`,
+        values ($1, $2, $3, $4, $5, $6, true, $7, 'Comes every morning') returning id, valid_from`,
       [u.id, kind, name, String(between(100000, 999999)), at(addDays(today, -31), 0), at(addDays(today, 30), 0), u.person]);
     helpPass.set(label, p!.id);
+    helpFrom.set(label, new Date(p!.valid_from).getTime());
   }
   let added = 0;
-  for (let day = fromDay; day <= today; day = addDays(day, 1)) {
+  for (const [fromDay, toDay, after, upTo] of ranges) for (let day = fromDay; day <= toDay; day = addDays(day, 1)) {
     const visits: Visit[] = [];
     const t = (a: number, b: number) => at(day, between(a, b));
     for (let i = 0, n = between(6, 10); i < n; i++) {
@@ -302,12 +320,15 @@ async function topUpGate(tx: Tx, ids: Map<string, string>) {
       vehicle: null, purpose: '', how: 'pass', stay: between(150, 200), pass: undefined });
     visits.sort((a, b) => a.at.getTime() - b.at.getTime());
     for (const v of visits) {
-      if (v.at.getTime() <= since || v.at.getTime() > now - 10 * 60_000) continue;
+      if (v.at.getTime() <= after || v.at.getTime() > upTo) continue;
       const decided = plus(v.at, v.how === 'pass' ? 0 : between(1, 4));
       const entered = v.how === 'denied' ? null : plus(decided, v.how === 'pass' ? 0 : 1);
       const left = entered ? plus(entered, v.stay) : null;
       const status = v.how === 'denied' ? 'turned_away' : left!.getTime() < now ? 'left' : 'inside';
-      let passId: string | null = v.kind === 'daily_help' ? helpPass.get(homes.find(h => h.id === v.unit!.id)!.label) ?? null : null;
+      const helpLabel = v.kind === 'daily_help' ? homes.find(h => h.id === v.unit!.id)!.label as string : null;
+      // Before the standing pass began, daily help was let in on the guard's word.
+      let passId: string | null = helpLabel && v.at.getTime() >= (helpFrom.get(helpLabel) ?? 0) ? helpPass.get(helpLabel) ?? null : null;
+      if (helpLabel && !passId) v.how = 'guard';
       if (v.pass) passId = (await one(tx, `insert into app.gate_passes (unit_id, kind, visitor_name, visitor_phone, vehicle_no, code, valid_from, valid_until, created_by, created_at)
         values ($1, 'guest', $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
         [v.unit!.id, v.name, v.phone, v.vehicle, String(between(100000, 999999)), v.pass.from, v.pass.until, v.unit!.person, plus(v.pass.from, -between(60, 1440))]))!.id;

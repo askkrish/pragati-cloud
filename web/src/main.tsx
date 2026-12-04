@@ -28,6 +28,7 @@ import { Account } from './pages/Account.tsx';
 import { RegisterImport } from './pages/Reading.tsx';
 import { startOffline } from './offline.ts';
 import { DocumentView, Library, NoticeBoard, NoticeView, Packs, PrintAnnual, PrintOwners, PrintStatement, PrintVoucher, PrintWeekly } from './pages/Notices.tsx';
+import { PrintMonthly, ScorecardPage } from './pages/Scorecard.tsx';
 import { AssetList, AssetNew, AssetView, isStaff, Requests, RoutineList, RoutineNew, RoutineView, Today, WorkOrderNew, WorkOrders,
   WorkOrderView } from './pages/Work.tsx';
 
@@ -212,6 +213,7 @@ function Frame() {
   else if (path === '/bookings') page = <BookingsPage />;
   else if (path === '/bookings/desk') page = <BookingDesk />;
   else if (path === '/buying') page = <BuyingPage />;
+  else if (path === '/scorecard') page = <ScorecardPage />;
   else if (path === '/work/register') page = <RegisterImport />;
   else if (path === '/more') page = <MoreMenu />;
   else if (path === '/settings') page = <SettingsPage />;
@@ -225,6 +227,7 @@ function Frame() {
     if (path === '/print/weekly') printed = <PrintWeekly />;
     else if (path === '/print/owners') printed = <PrintOwners />;
     else if (path === '/print/annual') printed = <PrintAnnual />;
+    else if (path === '/print/monthly') printed = <PrintMonthly />;
     else if ((r = m(/^\/print\/statement\/([\w-]+)$/))) printed = <PrintStatement id={r[1]} />;
     else if ((r = m(/^\/print\/voucher\/([\w-]+)$/))) printed = <PrintVoucher id={r[1]} />;
     return <main className="print-main">{printed ?? <p>Not found</p>}</main>;

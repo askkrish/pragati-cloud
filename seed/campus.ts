@@ -1,6 +1,6 @@
 // Riverside Commons, Chennai: a made-up mixed-use campus run by a made-up operator, Demo Facility
 // Services, for its made-up owners' association. Three residential towers, a retail arcade and an
-// office block; a person for every role; 30 days of jobs and planned checks so every home and the
+// office block; a person for every role; two months of jobs and planned checks so every home and the
 // portfolio have something real to show. Every name, number and amount is invented. Mobile numbers
 // use the +91 90000 5xxxx and +91 95000 range.
 //
@@ -17,6 +17,7 @@ import { importUnits } from '../server/src/services/import-units.ts';
 import { addDays, localNow, zonedInstant } from '../server/src/services/schedule.ts';
 import { topUpChecks } from './operations.ts';
 import { seedCampusDay } from './campus-day.ts';
+import { EARLY, historyStart, RECENT } from './history.ts';
 
 const TZ = 'Asia/Kolkata';
 export const CAMPUS = 'riverside-commons';
@@ -140,9 +141,10 @@ export async function seedCampus(pool: pg.Pool, platform: pg.Pool, baseDomain: s
       [operator, has, ref, title, services, starts, ends, site]);
   }
   await withTenant(pool, tenant, async tx => {
+    await extendHistory(tx);
     await topUpJobHistory(tx);
     await refreshLiveJobs(tx);
-    await topUpChecks(tx, null as any, {}, rand, localNow(TZ).day, { missed: 0.015, skipped: 0.03, blocked: 0.035, late: 0.02 });
+    await topUpChecks(tx, null as any, {}, rand, localNow(TZ).day, { ...RECENT.checks });
   });
   // The gate, attendance, patrol checkpoints and shift handovers, in their own transaction.
   await withTenant(pool, tenant, async tx => { await tx.query(`set local statement_timeout = '300s'`); await seedCampusDay(tx); });
@@ -283,7 +285,7 @@ async function buildCampus(tx: Tx) {
 
 // Past jobs, one to three a day: residents' requests and staff's incidents, most answered and fixed
 // within their targets, a few late.
-async function jobHistory(tx: Tx, from: string, to: string) {
+async function jobHistory(tx: Tx, from: string, to: string, rates: { response: number; fix: number } = RECENT) {
   const people = await peopleByName(tx);
   const root = await nodeId(tx, 'Riverside Commons');
   const homesWithPeople = await many(tx, `select u.id as unit, u.label, u.node_id, coalesce(o.person_id, oc.person_id) as person
@@ -303,8 +305,8 @@ async function jobHistory(tx: Tx, from: string, to: string) {
       const home = pick(homesWithPeople);
       const raisedBy = incident ? people.get(pick(category === 'housekeeping' ? cleaners : guards))! : home.person;
       const assignee = people.get(category === 'housekeeping' ? pick(cleaners) : pick(techs))!;
-      const responseIn = rand() < 0.93 ? Math.max(2, Math.round(sla.response[priority] * (0.15 + rand() * 0.7))) : Math.round(sla.response[priority] * (1.1 + rand()));
-      const fixIn = rand() < 0.91 ? Math.round(sla.fix[priority] * (0.2 + rand() * 0.7)) : Math.round(sla.fix[priority] * (1.05 + rand() * 0.8));
+      const responseIn = rand() < rates.response ? Math.max(2, Math.round(sla.response[priority] * (0.15 + rand() * 0.7))) : Math.round(sla.response[priority] * (1.1 + rand()));
+      const fixIn = rand() < rates.fix ? Math.round(sla.fix[priority] * (0.2 + rand() * 0.7)) : Math.round(sla.fix[priority] * (1.05 + rand() * 0.8));
       // A job still running at the time of this run stays open; its clock carries on.
       if (created.getTime() + fixIn * 60_000 > Date.now()) continue;
       await addJob(tx, { title: pick(HISTORY_TITLES[category]), kind: incident ? 'incident' : 'request', category, priority,
@@ -374,6 +376,21 @@ async function refreshLiveJobs(tx: Tx) {
 }
 
 // Days of past jobs since the last run.
+// The history reaches back to the start of the month 60 days ago. A campus built with less (the first
+// pilot kept 30 days) is extended once: each routine's schedule starts at the beginning of the history
+// and its checks are filled in before the first one, and past jobs are added before the earliest.
+async function extendHistory(tx: Tx) {
+  const today = localNow(TZ).day, start = historyStart(today);
+  const moved = await tx.query(`update app.routine_schedules s set effective_from = $1, starts_on = least(s.starts_on, $1::date)
+    where s.effective_from > $1::date and s.effective_from = (select min(x.effective_from) from app.routine_schedules x where x.routine_id = s.routine_id)
+      and not exists (select 1 from app.routine_checks c where c.routine_id = s.routine_id and c.occurrence_on < $1::date)`, [start]);
+  if (moved.rowCount) await topUpChecks(tx, null as any, {}, rand, addDays(today, -1), { ...EARLY.checks });
+  const live = LIVE.map(l => l[0]);
+  const first = await one(tx, `select min((created_at at time zone 'Asia/Kolkata')::date)::text as day from app.work_orders
+    where status = 'closed' and kind in ('request', 'incident') and not (title = any ($1))`, [live]);
+  if (first?.day && first.day > addDays(start, 1)) await jobHistory(tx, start, addDays(first.day, -1), EARLY);
+}
+
 async function topUpJobHistory(tx: Tx) {
   const live = LIVE.map(l => l[0]);
   const last = await one(tx, `select max((created_at at time zone 'Asia/Kolkata')::date)::text as day from app.work_orders

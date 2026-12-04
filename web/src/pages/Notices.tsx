@@ -6,6 +6,7 @@ import { can, useApp } from '../main.tsx';
 import { ErrorNote, Link, Loading, navigate, PageHead, Sheet, useAction, useApi } from '../ui.tsx';
 import type { TreeNode } from './Home.tsx';
 import { CATEGORY } from './labels.ts';
+import { MeasureList, monthWords, pctText, TrendTable } from './Scorecard.tsx';
 
 const NCAT: Record<string, string> = { general: 'General', maintenance: 'Maintenance', meeting: 'Meeting', finance: 'Finance', security: 'Security', event: 'Event',
   emergency: 'Emergency' };
@@ -226,9 +227,18 @@ export function Packs() {
         <Link to={`/print/weekly?end=${day}&days=1`} className="button primary">Open the summary</Link>
       </div>
     </section>}
+    {(can(me, 'operations.manage') || can(me, 'committees.view')) && <section className="panel pad">
+      <h2>Monthly report</h2>
+      <p className="quiet">The month against its targets: requests answered and fixed in time, planned checks, patrol rounds, attendance, the gate, and where it fell short. With the operator's service credit for those who see the books.</p>
+      <div className="actions" style={{ alignItems: 'end' }}>
+        <label className="field">Month<input type="month" max={today.slice(0, 7)} value={month} onChange={e => setMonth(e.target.value)} /></label>
+        <Link to={`/print/monthly?month=${month}`} className="button primary">Open the report</Link>
+        <Link to={`/scorecard?month=${month}`} className="button">Scorecard</Link>
+      </div>
+    </section>}
     {(can(me, 'committees.view') || can(me, 'finance.view')) && <section className="panel pad">
-      <h2>Annual pack for the AGM</h2>
-      <p className="quiet">The year's work and projects, decisions, and for those who see the books, the income and expenditure, balance sheet, budget and collection. Review it before sharing.</p>
+      <h2>AGM pack</h2>
+      <p className="quiet">The year's scorecard month by month, work and projects, decisions, the operator's contract and invoices, a draft agenda and draft resolutions, and for those who see the books, the income and expenditure, balance sheet, budget and collection. Review it before sharing.</p>
       <div className="actions" style={{ alignItems: 'end' }}>
         <label className="field">Financial year<select value={fy} onChange={e => setFy(e.target.value)}>
           {[0, 1, 2, 3].map(i => { const y = fyNow - i; return <option key={y} value={y}>{y}–{String(y + 1).slice(2)}{i === 0 ? ' (so far)' : ''}</option>; })}</select></label>
@@ -362,8 +372,27 @@ export function PrintAnnual() {
   if (error) return <ErrorNote error={error} />;
   if (!p) return <Loading />;
   const KINDS: Record<string, string> = { request: 'Service requests', incident: 'Incidents', maintenance: 'Maintenance', project: 'Projects' };
-  return <PrintShell title={`${t('Annual pack')} ${p.label}`} subtitle={`${fmtDay(p.start)} to ${fmtDay(p.end)}${p.complete ? '' : ` (${t('year to date')})`}`} back="/packs">
+  const y = p.scorecard?.year;
+  return <PrintShell title={`${t('AGM pack')} ${p.label}`} subtitle={`${fmtDay(p.start)} to ${fmtDay(p.end)}${p.complete ? '' : ` (${t('year to date')})`}`} back="/packs">
     <p className="quiet">{p.community.legal_name}{p.community.registration_no ? `, ${p.community.registration_no}` : ''}. {t('Prepared from the records on the platform; for the committee to review before it is shared with owners.')}</p>
+    {p.agm && <section><h2>{t('Draft agenda')}</h2><ol className="agenda">{p.agm.agenda.map((a: string) => <li key={a}>{a}</li>)}</ol></section>}
+    {y && <section><h2>{t('How the site was looked after')}</h2>
+      <p className="score-hero"><b>{y.measures.filter((m: any) => m.met === true).length}</b> {t('of')} {y.measures.filter((m: any) => m.met !== null).length} {t('targets met over the year')}</p>
+      <MeasureList measures={y.measures} />
+      {p.scorecard.months.length > 0 && <TrendTable trend={p.scorecard.months} />}
+      <div className="print-grid">
+        <div className="print-stat"><b>{(y.work.requests + y.work.incidents).toLocaleString('en-IN')}</b><span>{t('requests and incidents')}, {y.work.closed.toLocaleString('en-IN')} {t('jobs closed')}</span></div>
+        <div className="print-stat"><b>{y.gate.visits.toLocaleString('en-IN')}</b><span>{t('visitors let in at the gate')}{y.gate.answeredInAppPct !== null ? `, ${pctText(y.gate.answeredInAppPct)} ${t('answered in the app')}` : ''}</span></div>
+        <div className="print-stat"><b>{y.bookings.count.toLocaleString('en-IN')}</b><span>{t('facility bookings')}, {y.bookings.hours.toLocaleString('en-IN')} {t('hours')}</span></div>
+      </div>
+    </section>}
+    {p.contract && <section><h2>{t('Facility management contract')}</h2>
+      <p>{p.contract.operator}, {p.contract.ref}: {p.contract.title}. {t('From')} {fmtDay(p.contract.startsOn)}{p.contract.endsOn ? ` ${t('to')} ${fmtDay(p.contract.endsOn)}` : ''}.</p>
+      {p.operatorInvoices?.length > 0 && <table className="grid"><thead><tr><th>{t('Invoice')}</th><th>{t('For')}</th><th className="num">{t('Fee')}</th><th className="num">{t('Service credit')}</th>
+        <th className="num">{t('Total with GST')}</th><th>{t('Status')}</th></tr></thead>
+        <tbody>{p.operatorInvoices.map((i: any) => <tr key={i.ref}><td>{i.ref}</td><td>{monthWords(i.month)}</td><td className="num">{rupees(i.fee_paise)}</td>
+          <td className="num">{Number(i.credit_paise) ? rupees(i.credit_paise) : '–'}</td><td className="num">{rupees(i.total_paise)}</td><td>{t(i.status)}</td></tr>)}</tbody></table>}
+    </section>}
     {p.work && <section><h2>{t('Work and maintenance')}</h2>
       <table className="grid"><thead><tr><th>{t('Kind of work')}</th><th className="num">{t('Raised')}</th><th className="num">{t('Completed')}</th></tr></thead>
         <tbody>{p.work.map((w: any) => <tr key={w.kind}><td>{t(KINDS[w.kind])}</td><td className="num">{w.opened}</td><td className="num">{w.completed}</td></tr>)}</tbody></table>
@@ -382,6 +411,8 @@ export function PrintAnnual() {
     {p.collection && <section><h2>{t('Billing and collection')}</h2><ReportTable r={p.collection} /></section>}
     <p>{p.notices} {t('notices published')}; {p.documents} {t('documents added to the records library')}.</p>
     {!p.finance && <p className="quiet">{t('The accounts appear for those who may see the books.')}</p>}
+    {p.agm && <section><h2>{t('Draft resolutions')}</h2><p className="quiet">{t('For the secretary to adapt; the blanks are for the meeting to decide.')}</p>
+      {p.agm.resolutions.map((r: any) => <div key={r.title} className="resolution"><b>{r.title}</b><p>{r.text}</p></div>)}</section>}
   </PrintShell>;
 }
 const STATUS_WORD: Record<string, string> = { new: 'New', open: 'Open', in_progress: 'In progress', on_hold: 'On hold', done: 'Done', closed: 'Closed', cancelled: 'Cancelled' };

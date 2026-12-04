@@ -427,8 +427,8 @@ table.grid th.num, table.grid td.num { text-align: right; white-space: nowrap; }
 /* ---------- pages for printing: A4, black on white, the community's name at the top ---------- */
 body:has(.print-main) { background: white; }
 .print-main { max-width: 800px; margin: 0 auto; padding: 24px 20px 60px; display: block; }
-.print-page { display: grid; gap: 20px; }
-.print-page section { gap: 8px; }
+.print-page { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+.print-page section { gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .print-head { border-bottom: 3px solid var(--brand); padding-bottom: 12px; }
 .print-org { font: 700 1.05rem/1.2 var(--display); color: var(--brand-ink); }
 .print-head h1 { font-size: var(--step-2); margin-top: 4px; }
@@ -806,3 +806,47 @@ details.past > summary { cursor: pointer; color: var(--ink-2); padding: 6px 0; }
 .buy-steps li a:hover { border-color: var(--action); }
 @media (max-width: 760px) { .buy-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .facility-card { justify-content: stretch; justify-items: start; align-content: start; }
+
+/* ---------------------------------------------------------------- scorecards and the monthly report */
+/* Each target as a meter: the fill carries the state, the track is a lighter step, the tick is the target. */
+.meters { display: grid; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-m); }
+.meter-row { display: grid; grid-template-columns: minmax(170px, 1.3fr) minmax(120px, 2fr) 96px 128px; gap: 6px 16px; align-items: center;
+  padding: 11px 14px; border-top: 1px solid var(--line-2); }
+.meter-row:first-child { border-top: 0; }
+.meter-name { display: grid; font-weight: 500; line-height: 1.25; }
+.meter-count { font-size: 0.82rem; color: var(--ink-2); font-weight: 400; }
+.meter-bar { position: relative; height: 10px; border-radius: 5px; background: var(--track); }
+.meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: 5px; }
+.meter-fill.s-ok { background: var(--ok); } .meter-fill.s-risk { background: var(--risk); } .meter-fill.s-late { background: var(--late); }
+.meter-target { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+.meter-figure { display: grid; text-align: right; font-variant-numeric: tabular-nums; }
+.meter-figure b { font-size: 1.1rem; }
+.meter-state { text-align: right; }
+@media (max-width: 640px) {
+  .meter-row { grid-template-columns: 1fr auto; }
+  .meter-bar { grid-column: 1 / -1; grid-row: 2; }
+  .meter-state { grid-column: 1 / -1; text-align: left; }
+}
+.spark { display: block; overflow: visible; }
+.spark-target { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.spark-line { fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark-dot { fill: var(--ink-3); stroke: var(--paper); stroke-width: 2; }
+.spark-now { fill: var(--action); stroke: var(--paper); stroke-width: 2; }
+table.grid.trend td, table.grid.trend th { padding-top: 8px; padding-bottom: 8px; vertical-align: middle; }
+.score-head { gap: 6px; }
+.score-hero { font-size: 1.25rem; }
+.score-hero b { font-size: 3rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; margin-right: 2px; }
+.month-pick { display: inline-flex; gap: 6px; align-items: center; }
+.month-pick button { min-width: 40px; }
+.month-pick select { min-width: 170px; }
+.credit-box { border: 1px solid var(--line); border-left: 4px solid var(--action); border-radius: var(--radius-s); padding: 12px 14px; background: var(--paper); }
+.exceptions { display: grid; gap: 0; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-m); overflow: hidden; }
+.exception { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px; border-top: 1px solid var(--line-2); color: var(--ink); text-decoration: none; }
+.exception:first-child { border-top: 0; }
+a.exception:hover { background: var(--brand-wash); color: var(--ink); }
+.exception .mark { flex: none; font-weight: 700; width: 1.2em; text-align: center; }
+.agenda li { margin-bottom: 4px; }
+.resolution { border-left: 3px solid var(--line); padding: 4px 0 4px 12px; }
+@media print { .meter-fill, .meter-target, .credit-box { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+/* On a phone, a wide table in a printable page scrolls on its own rather than widening the page. */
+@media screen and (max-width: 640px) { .print-page section > table.grid { display: block; overflow-x: auto; } }
