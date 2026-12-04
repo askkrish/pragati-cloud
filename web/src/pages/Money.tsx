@@ -5,6 +5,7 @@ import { api, rupees, shortDate } from '../api.ts';
 import { can, useApp, type Me } from '../main.tsx';
 import { ErrorNote, Link, Loading, navigate, PageHead, Sheet, useAction, useApi, usePath } from '../ui.tsx';
 import type { TreeNode } from './Home.tsx';
+import { MonthClose, YourBills } from './Close.tsx';
 
 export const seesBooks = (me: Me) => can(me, 'finance.view') || can(me, 'finance.manage');
 export const keepsBooks = (me: Me) => can(me, 'finance.manage');
@@ -14,6 +15,7 @@ const KIND: Record<string, string> = { opening: 'Opening', receipt: 'Receipt', p
 const TYPE: Record<string, string> = { asset: 'Asset', liability: 'Liability', funds: 'Fund', income: 'Income', expense: 'Expense' };
 const FREQ: Record<string, string> = { monthly: 'Monthly', quarterly: 'Quarterly', half_yearly: 'Every six months', annually: 'Yearly', once: 'Once' };
 const AREA: Record<string, string> = { carpet_sqft: 'Carpet area', builtup_sqft: 'Built-up area', super_sqft: 'Super built-up area', plot_sqft: 'Plot area', uds_sqft: 'UDS' };
+const USES: Record<string, string> = { home: 'homes', shop: 'shops', office: 'offices', other: 'other spaces' };
 const CATS: Record<string, string> = { apartment: 'Apartments', villa: 'Villas', row_house: 'Row houses', plot: 'Plots', commercial: 'Shops and offices', other: 'Other' };
 const VSTATE: Record<string, string> = { awaiting_approval: 'Waiting for approval', to_pay: 'Approved, to pay', paid: 'Paid', cancelled: 'Cancelled', rejected: 'Not approved',
   withdrawn: 'Withdrawn' };
@@ -39,7 +41,8 @@ function ModeSelect({ value, onChange }: { value: string; onChange: (v: string) 
 export function MoneyTabs() {
   const { me } = useApp();
   const path = usePath().split('?')[0];
-  const tabs = [['/money', 'Overview'], ...(seesBooks(me) ? [['/money/dues', 'Dues'], ['/money/billing', 'Billing']] : []), ['/money/vouchers', 'Vouchers'],
+  const tabs = [['/money', 'Overview'], ...(seesBooks(me) ? [['/money/close', 'Close the month'], ['/money/dues', 'Dues'], ['/money/billing', 'Billing']] : []),
+    ['/money/bills', 'Bills to pay'], ['/money/vouchers', 'Vouchers'],
     ...(seesBooks(me) ? [['/money/bank', 'Bank and cash'], ['/money/reports', 'Reports'], ['/money/settings', 'Settings']] : [])];
   return <nav className="tabs" aria-label="Finance">
     {tabs.map(([to, label]) => <Link key={to} to={to} className="button" aria-current={(to === '/money' ? path === to : path.startsWith(to)) ? 'page' : undefined}>{label}</Link>)}
@@ -61,6 +64,7 @@ export function MoneyHome() {
       <button onClick={() => setSheet('payment')}>Record a payment</button>
       <button onClick={() => setSheet('transfer')}>Transfer</button></div>}</PageHead>
     <MoneyTabs />
+    {seesBooks(me) && <MonthClose compact />}
     {d.cash && <section>
       <header><h2>Cash and bank</h2><span className="quiet">{rs(cashTotal)} in all</span></header>
       <div className="ops-tiles">{d.cash.map((a: any) => <Link key={a.id} to={`/money/bank/${a.id}`} className="tile">
@@ -322,6 +326,7 @@ export function MyDues() {
         {h.lines.length > 0 && <details><summary className="quiet">Recent charges and payments</summary><Statement lines={[...h.lines].reverse()} /></details>}
       </section>;
     })}
+    <YourBills limit={12} title="Bills" />
     {(d.howToPay.upi || d.howToPay.instructions) && <section>
       <header><h2>How to pay</h2></header>
       {d.howToPay.upi && <p>UPI: <strong>{d.howToPay.upi}</strong></p>}
@@ -367,15 +372,17 @@ export function Billing() {
   const [edit, setEdit] = useState<any>(null);
   return <>
     <PageHead title="Billing">{keepsBooks(me) && <div className="actions">
-      <button className="primary" onClick={() => setSheet('run')} disabled={!plans.data?.some(p => p.active)}>Bill homes</button>
+      <button className="primary" onClick={() => setSheet('run')} disabled={!plans.data?.some(p => p.active)}>Raise bills</button>
       <button onClick={() => { setEdit(null); setSheet('plan'); }}>New billing plan</button></div>}</PageHead>
     <MoneyTabs />
     <section>
       <header><h2>Billing plans</h2><span className="quiet">What each home is charged, and how often</span></header>
       {plans.loading && !plans.data ? <Loading /> : <div className="rows">{plans.data?.length ? plans.data.map(p => <button key={p.id} className="row" onClick={() => { if (keepsBooks(me)) { setEdit(p); setSheet('plan'); } }}>
         <span><span className="title">{p.name}</span>{!p.active && <span className="tag" style={{ marginLeft: 8 }}>Off</span>}<br />
-          <span className="meta">{FREQ[p.frequency]}. {p.basis === 'area' ? `${rs(p.rate_paise)} per sq ft of ${AREA[p.area_field].toLowerCase()}` : p.basis === 'flat' ? `${rs(p.rate_paise)} per home`
-            : 'By kind of home'}. {p.place}; {p.categories.map((c: string) => CATS[c].toLowerCase()).join(', ')}. To {p.account_code} {p.account}.</span></span>
+          <span className="meta">{FREQ[p.frequency]}. {p.basis === 'area' ? `${rs(p.rate_paise)} per sq ft of ${AREA[p.area_field].toLowerCase()}` : p.basis === 'flat' ? `${rs(p.rate_paise)} each`
+            : p.basis === 'share' ? `Share of actual costs by ${AREA[p.area_field].toLowerCase()}${Number(p.markup_pct) ? `, plus ${Number(p.markup_pct)}%` : ''}` : 'By kind of unit'}
+            {Number(p.gst_pct) ? `, GST ${Number(p.gst_pct)}%` : ''}. {p.place}; {p.space_uses ? p.space_uses.map((u: string) => USES[u]).join(', ') : p.categories.map((c: string) => CATS[c].toLowerCase()).join(', ')}
+            {p.bill_to === 'occupier' ? ', billed to the occupier' : ''}. To {p.account_code} {p.account}.</span></span>
         <span className="side quiet">{p.last_billed ? `Last billed ${shortDate(p.last_billed)}` : 'Not billed yet'}</span></button>)
         : <p className="empty">No billing plans yet. A plan says what each home pays: by area, by kind of home, or the same for all.</p>}</div>}
     </section>
@@ -389,7 +396,7 @@ export function Billing() {
     </section>
     {sheet === 'plan' && <Sheet open onClose={() => setSheet(null)} title={edit ? `Change ${edit.name}` : 'New billing plan'}>
       <PlanForm plan={edit} onDone={() => { setSheet(null); plans.reload(); }} /></Sheet>}
-    {sheet === 'run' && <Sheet open onClose={() => setSheet(null)} title="Bill homes"><RunForm plans={(plans.data ?? []).filter(p => p.active)} /></Sheet>}
+    {sheet === 'run' && <Sheet open onClose={() => setSheet(null)} title="Raise bills"><RunForm plans={(plans.data ?? []).filter(p => p.active)} /></Sheet>}
   </>;
 }
 
@@ -400,25 +407,37 @@ function PlanForm({ plan, onDone }: { plan: any; onDone: () => void }) {
   const [f, setF] = useState(() => ({ name: plan?.name ?? '', frequency: plan?.frequency ?? 'monthly', basis: plan?.basis ?? 'area', areaField: plan?.area_field ?? 'super_sqft',
     rate: plan?.rate_paise ? String(Number(plan.rate_paise) / 100) : '', scopeNodeId: plan?.scope_node_id ?? '', categories: (plan?.categories ?? ['apartment', 'villa', 'row_house', 'plot']) as string[],
     accountId: plan?.account_id ?? '', dueDays: String(plan?.due_days ?? 15), active: plan?.active ?? true,
-    unitTypeRates: Object.fromEntries(Object.entries(plan?.unit_type_rates ?? {}).map(([k, v]) => [k, String(Number(v) / 100)])) as Record<string, string> }));
+    unitTypeRates: Object.fromEntries(Object.entries(plan?.unit_type_rates ?? {}).map(([k, v]) => [k, String(Number(v) / 100)])) as Record<string, string>,
+    spaceUses: (plan?.space_uses ?? null) as string[] | null, billTo: plan?.bill_to ?? 'owner', costAccountIds: (plan?.cost_account_ids ?? []) as string[],
+    markupPct: String(Number(plan?.markup_pct ?? 0)), gstPct: String(Number(plan?.gst_pct ?? 0)) }));
   const { busy, error, run } = useAction();
   useEffect(() => { if (!f.scopeNodeId && tree.data) setF(x => ({ ...x, scopeNodeId: tree.data!.nodes.find(n => n.parent_id === null)?.id ?? '' })); }, [tree.data]);
   useEffect(() => { if (!f.accountId && acc.all.length) setF(x => ({ ...x, accountId: acc.all.find(a => a.system_key === 'maintenance')?.id ?? '' })); }, [acc.all.length]);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const places = (tree.data?.nodes ?? []).filter(n => n.in_scope && n.kind !== 'floor');
   return <form className="form" onSubmit={e => { e.preventDefault(); run(async () => {
-    const body = { ...f, dueDays: Number(f.dueDays), rate: f.basis === 'unit_type' ? null : f.rate, areaField: f.basis === 'area' ? f.areaField : null };
+    const body = { ...f, dueDays: Number(f.dueDays), rate: ['unit_type', 'share'].includes(f.basis) ? null : f.rate,
+      areaField: ['area', 'share'].includes(f.basis) ? f.areaField : null, markupPct: Number(f.markupPct), gstPct: Number(f.gstPct),
+      categories: f.spaceUses ? undefined : f.categories };
     if (plan) await api.patch(`/api/finance/plans/${plan.id}`, body); else await api.post('/api/finance/plans', body);
     onDone(); }); }}>
     <label className="field">Name<input required value={f.name} onChange={set('name')} placeholder="For example, Monthly maintenance, Sky Towers" /></label>
     <div className="two">
       <label className="field">How often<select value={f.frequency} onChange={set('frequency')}>{Object.entries(FREQ).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-      <label className="field">Charged by<select value={f.basis} onChange={set('basis')}><option value="area">Area</option><option value="unit_type">Kind of home</option>
-        <option value="flat">The same for every home</option></select></label>
-      {f.basis === 'area' && <label className="field">Which area<select value={f.areaField} onChange={set('areaField')}>{Object.entries(AREA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
-      {f.basis !== 'unit_type' && <label className="field">{f.basis === 'area' ? 'Rate per sq ft for each bill, ₹' : 'Amount per home for each bill, ₹'}
+      <label className="field">Charged by<select value={f.basis} onChange={set('basis')}><option value="area">Area</option><option value="unit_type">Kind of unit</option>
+        <option value="flat">The same for every unit</option><option value="share">A share of actual costs (CAM)</option></select></label>
+      {['area', 'share'].includes(f.basis) && <label className="field">{f.basis === 'share' ? 'Shared by' : 'Which area'}<select value={f.areaField} onChange={set('areaField')}>
+        {Object.entries(AREA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
+      {!['unit_type', 'share'].includes(f.basis) && <label className="field">{f.basis === 'area' ? 'Rate per sq ft for each bill, ₹' : 'Amount per unit for each bill, ₹'}
         <input required inputMode="decimal" value={f.rate} onChange={set('rate')} /></label>}
+      {f.basis === 'share' && <label className="field">Added for administration, %<input inputMode="decimal" value={f.markupPct} onChange={set('markupPct')} /></label>}
+      <label className="field">GST<select value={f.gstPct} onChange={set('gstPct')}>{['0', '5', '12', '18'].map(g => <option key={g} value={g}>{g === '0' ? 'None' : `${g}%`}</option>)}</select></label>
     </div>
+    {f.basis === 'share' && <fieldset className="panel pad form"><legend>Costs shared</legend>
+      <p className="quiet small">Each bill shares what was spent on these accounts in the cost period (by default, the month before the bill) by each unit's area.</p>
+      <div className="pick-list">{acc.of('expense').map(a => <label key={a.id} className="check"><input type="checkbox" checked={f.costAccountIds.includes(a.id)}
+        onChange={() => setF({ ...f, costAccountIds: f.costAccountIds.includes(a.id) ? f.costAccountIds.filter(x => x !== a.id) : [...f.costAccountIds, a.id] })} />{a.code} {a.name}</label>)}</div>
+    </fieldset>}
     {f.basis === 'unit_type' && <fieldset className="panel pad form"><legend>Amount for each bill, ₹</legend><div className="two">
       {(types.data ?? []).map(t => <label key={t.id} className="field">{t.name}<input inputMode="decimal" value={f.unitTypeRates[t.id] ?? ''}
         onChange={e => setF({ ...f, unitTypeRates: { ...f.unitTypeRates, [t.id]: e.target.value } })} /></label>)}</div></fieldset>}
@@ -428,8 +447,15 @@ function PlanForm({ plan, onDone }: { plan: any; onDone: () => void }) {
       <AccountSelect label="Credited to" value={f.accountId} onChange={v => setF({ ...f, accountId: v })} accounts={acc.of('income', 'funds')} />
       <label className="field">Days to pay<input type="number" min={0} max={120} value={f.dueDays} onChange={set('dueDays')} /></label>
     </div>
-    <div className="field"><span>Kinds of home charged</span><div className="tabs" role="group">{Object.entries(CATS).map(([k, v]) =>
-      <button type="button" key={k} aria-pressed={f.categories.includes(k)} onClick={() => setF({ ...f, categories: f.categories.includes(k) ? f.categories.filter(c => c !== k) : [...f.categories, k] })}>{v}</button>)}</div></div>
+    <div className="field"><span>Who is billed</span><div className="tabs" role="group">{Object.entries(USES).filter(([k]) => k !== 'other').map(([k, v]) => {
+      const on = (f.spaceUses ?? []).includes(k);
+      return <button type="button" key={k} aria-pressed={on} onClick={() => { const next = on ? (f.spaceUses ?? []).filter(x => x !== k) : [...(f.spaceUses ?? []), k];
+        setF({ ...f, spaceUses: next.length ? next : null }); }}>{v.charAt(0).toUpperCase() + v.slice(1)}</button>; })}</div>
+      {!f.spaceUses && <span className="hint">None chosen: by kind of home below.</span>}</div>
+    {!f.spaceUses && <div className="field"><span>Kinds of home charged</span><div className="tabs" role="group">{Object.entries(CATS).map(([k, v]) =>
+      <button type="button" key={k} aria-pressed={f.categories.includes(k)} onClick={() => setF({ ...f, categories: f.categories.includes(k) ? f.categories.filter(c => c !== k) : [...f.categories, k] })}>{v}</button>)}</div></div>}
+    <label className="field">The bill is addressed to<select value={f.billTo} onChange={set('billTo')}><option value="owner">The owner</option>
+      <option value="occupier">The occupier (the company in the office or shop, or the tenant)</option></select></label>
     {plan && <label className="check"><input type="checkbox" checked={f.active} onChange={set('active')} />In use</label>}
     <ErrorNote error={error} />
     <div className="actions"><button className="primary" disabled={busy}>{plan ? 'Save' : 'Create plan'}</button></div>
@@ -439,15 +465,21 @@ function PlanForm({ plan, onDone }: { plan: any; onDone: () => void }) {
 function RunForm({ plans }: { plans: any[] }) {
   const now = todayIST();
   const month = new Date(now + 'T00:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const [f, setF] = useState({ planId: plans[0]?.id ?? '', periodLabel: month, issueOn: now, dueOn: '' });
+  const prevStart = new Date(Date.UTC(+now.slice(0, 4), +now.slice(5, 7) - 2, 1)).toISOString().slice(0, 10);
+  const prevEnd = new Date(Date.UTC(+now.slice(0, 4), +now.slice(5, 7) - 1, 0)).toISOString().slice(0, 10);
+  const [f, setF] = useState({ planId: plans[0]?.id ?? '', periodLabel: month, issueOn: now, dueOn: '', costFrom: prevStart, costTo: prevEnd });
   const { busy, error, run } = useAction();
+  const share = plans.find(p => p.id === f.planId)?.basis === 'share';
   return <form className="form" onSubmit={e => { e.preventDefault(); run(async () => {
-    const r = await api.post('/api/finance/runs', { ...f, dueOn: f.dueOn || undefined }); navigate(`/money/runs/${r.id}`); }); }}>
+    const r = await api.post('/api/finance/runs', { ...f, dueOn: f.dueOn || undefined, costFrom: share ? f.costFrom : undefined, costTo: share ? f.costTo : undefined });
+    navigate(`/money/runs/${r.id}`); }); }}>
     <label className="field">Billing plan<select value={f.planId} onChange={e => setF({ ...f, planId: e.target.value })}>{plans.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <div className="two">
       <label className="field">For the period<input required value={f.periodLabel} onChange={e => setF({ ...f, periodLabel: e.target.value })} /></label>
       <label className="field">Issue date<input type="date" required value={f.issueOn} onChange={e => setF({ ...f, issueOn: e.target.value })} /></label>
       <label className="field">Due date (optional)<input type="date" value={f.dueOn} onChange={e => setF({ ...f, dueOn: e.target.value })} /></label>
+      {share && <label className="field">Costs from<input type="date" value={f.costFrom} onChange={e => setF({ ...f, costFrom: e.target.value })} /></label>}
+      {share && <label className="field">Costs to<input type="date" value={f.costTo} onChange={e => setF({ ...f, costTo: e.target.value })} /></label>}
     </div>
     <p className="quiet">This prepares a draft. Check the amounts, then post it to the books.</p>
     <ErrorNote error={error} />
@@ -467,20 +499,25 @@ export function RunView({ id }: { id: string }) {
       <span className={`tag ${r.status === 'posted' ? 'day-done' : r.status === 'draft' ? 'w-on_hold' : ''}`}>{r.status === 'posted' ? 'Posted' : r.status === 'draft' ? 'Draft' : 'Cancelled'}</span>
     </PageHead>
     <dl className="facts">
-      <div><dt>Homes charged</dt><dd>{r.units}</dd></div><div><dt>Total</dt><dd>{rs(r.total_paise)}</dd></div>
+      <div><dt>Bills</dt><dd>{r.units}</dd></div><div><dt>Amount</dt><dd>{rs(r.total_paise)}</dd></div>
+      {Number(r.gst_paise) > 0 && <div><dt>GST</dt><dd>{rs(r.gst_paise)}</dd></div>}
+      {r.pool_paise !== null && r.pool_paise !== undefined && <div><dt>Costs shared</dt><dd>{rs(r.pool_paise)}<br /><span className="small quiet">{shortDate(r.cost_from)}–{shortDate(r.cost_to)}</span></dd></div>}
       <div><dt>Issued</dt><dd>{shortDate(r.issue_on)}</dd></div><div><dt>Due</dt><dd>{shortDate(r.due_on)}</dd></div>
       {r.journal_ref && <div><dt>In the books as</dt><dd>{r.journal_ref}</dd></div>}
     </dl>
     {r.skipped.length > 0 && <div className="checks"><p>{r.skipped.length} home{r.skipped.length > 1 ? 's were' : ' was'} left out:</p>
       <ul>{r.skipped.slice(0, 12).map((s: any) => <li key={s.label}>{s.label}: {s.reason}</li>)}{r.skipped.length > 12 && <li>and {r.skipped.length - 12} more</li>}</ul></div>}
     {r.canPost && <div className="actions">
-      <button className="primary" disabled={act.busy} onClick={() => act.run(async () => { await api.post(`/api/finance/runs/${id}/post`, {}); reload(); })}>Post {rs(r.total_paise)} to the books</button>
+      <button className="primary" disabled={act.busy} onClick={() => act.run(async () => { await api.post(`/api/finance/runs/${id}/post`, {}); reload(); })}>
+        Post {rs(Number(r.total_paise) + Number(r.gst_paise ?? 0))} to the books</button>
       <button disabled={act.busy} onClick={() => act.run(async () => { await api.post(`/api/finance/runs/${id}/cancel`, {}); navigate('/money/billing'); })}>Discard draft</button>
     </div>}
     <ErrorNote error={act.error} />
     <input className="search" type="search" placeholder="Find a home" value={q} onChange={e => setQ(e.target.value)} />
     <div className="rows">{lines.slice(0, 500).map((l: any) => <div key={l.unit_id} className="row">
-      <span><span className="title">{l.label}</span><br /><span className="meta">{l.basis}. {l.place}</span></span><span className="side num">{rs(l.amount_paise)}</span></div>)}</div>
+      <span><span className="title">{l.label}</span>{l.bill_no && <> · <Link to={`/bills/${id}/${l.unit_id}`}>{l.bill_no}</Link></>}<br />
+        <span className="meta">{l.bill_to ? `To ${l.bill_to}. ` : ''}{l.basis}. {l.place}</span></span>
+      <span className="side num">{rs(Number(l.amount_paise) + Number(l.gst_paise ?? 0))}{Number(l.gst_paise) ? <><br /><span className="small quiet">incl. GST {rs(l.gst_paise)}</span></> : null}</span></div>)}</div>
   </>;
 }
 

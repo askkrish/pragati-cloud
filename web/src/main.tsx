@@ -10,6 +10,9 @@ import { Overview } from './pages/Home.tsx';
 import { HOME_LABEL, HomeFor } from './pages/Homes.tsx';
 import { Checkpoints, GateLog, PatrolPage, ScanLanding, VisitorsPage } from './pages/Gate.tsx';
 import { HandoverPage, RosterPage } from './pages/Workforce.tsx';
+import { BillsToPay, BillView, MonthClosePage, OperatorInvoiceView } from './pages/Close.tsx';
+import { BookingDesk, BookingsPage } from './pages/Bookings.tsx';
+import { BuyingPage } from './pages/Buying.tsx';
 import { OperatorApp } from './pages/Portfolio.tsx';
 import { PlaceView, UnitView } from './pages/Places.tsx';
 import { ApprovalList, ApprovalNew, ApprovalView } from './pages/Approvals.tsx';
@@ -121,7 +124,7 @@ function tabsFor(me: Me, community: Community): { tabs: Tab[]; phoneTabs: Tab[] 
       : hasHome ? { to: '/dues', label: t('Dues'), icon: Icon.money, match: starts('/dues') } : null,
     can(me, 'approvals.view') || me.waitingForMyVote ? { to: '/approvals', label: t('Approvals'), icon: Icon.approve, match: starts('/approvals'),
       badge: me.waitingForMyVote } : null,
-    can(me, 'procurement.view') ? { to: '/work/vendors', label: t('Buying'), icon: Icon.buy, match: starts('/work/vendors') } : null,
+    can(me, 'procurement.view') ? { to: '/buying', label: t('Buying'), icon: Icon.buy, match: starts('/buying', '/work/vendors') } : null,
     notices,
     community.assistantOn ? { to: '/ask', label: t('Ask'), icon: Icon.ask, match: starts('/ask') } : null,
     can(me, 'property.view') ? { to: '/places', label: t('Places'), icon: Icon.plan, match: starts('/places', '/units') } : null,
@@ -202,6 +205,13 @@ function Frame() {
   else if ((r = m(/^\/p\/([A-Za-z0-9_-]{16,40})$/))) page = <ScanLanding token={r[1]} />;
   else if (path === '/handover') page = <HandoverPage />;
   else if (path === '/team/roster') page = <RosterPage />;
+  else if (path === '/money/close') page = <MonthClosePage />;
+  else if (path === '/money/bills') page = <BillsToPay />;
+  else if ((r = m(/^\/money\/operator-invoices\/([\w-]+)$/))) page = <OperatorInvoiceView id={r[1]} />;
+  else if ((r = m(/^\/bills\/([\w-]+)\/([\w-]+)$/))) page = <BillView runId={r[1]} unitId={r[2]} />;
+  else if (path === '/bookings') page = <BookingsPage />;
+  else if (path === '/bookings/desk') page = <BookingDesk />;
+  else if (path === '/buying') page = <BuyingPage />;
   else if (path === '/work/register') page = <RegisterImport />;
   else if (path === '/more') page = <MoreMenu />;
   else if (path === '/settings') page = <SettingsPage />;

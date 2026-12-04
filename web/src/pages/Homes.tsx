@@ -10,6 +10,8 @@ import { Icon, Link, Loading, useApi } from '../ui.tsx';
 import { MoneyHome } from './Money.tsx';
 import { GateHome, VisitorsCard } from './Gate.tsx';
 import { Attendance, DutyCard, HandoversToSignOff, Patrols } from './Workforce.tsx';
+import { BookingsCard } from './Bookings.tsx';
+import { YourBills } from './Close.tsx';
 
 export const HOME_LABEL: Record<Home, string> = {
   gate: 'Gate', rounds: 'My rounds', jobs: 'My jobs', team: 'My team', inbox: 'Inbox', site: 'Site today', decisions: 'Decisions',
@@ -232,7 +234,8 @@ function InboxHome() {
   return <>
     <div className="page-top">
       <div><h1>{t('Inbox')}</h1><p className="quiet">{dayWords(n.today, n.minute)} · {firstName(me.person.name)}, {t('helpdesk')}</p></div>
-      <Link to="/work/orders/new" className="button primary">{t('Log a request')}</Link>
+      <div className="actions">{can(me, 'bookings.manage') && <Link to="/bookings/desk" className="button">{t('Bookings desk')}</Link>}
+        <Link to="/work/orders/new" className="button primary">{t('Log a request')}</Link></div>
     </div>
     <DutyCard duty={n.myDuty} onChange={reload} />
     <div className="kpis">
@@ -373,8 +376,8 @@ function ResidentHome({ premises = false }: { premises?: boolean }) {
       {(notices.data ?? []).map(x => <Link key={x.id} to={`/notices/${x.id}`} className="row-card"><span className="job-title">{x.title}</span>
         <span className="job-meta">{new Date(x.publish_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span></Link>)}
     </Group>
-    {premises && <section className="soon panel pad"><h2>{t('Shared costs and permits')}</h2>
-      <p className="quiet">Shared-cost (CAM) invoices and fit-out permits for your premises arrive in the next phase.</p></section>}
+    {premises && <YourBills limit={4} title="Shared costs and bills" />}
+    <BookingsCard />
   </>;
 }
 
