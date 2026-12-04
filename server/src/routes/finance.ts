@@ -37,7 +37,87 @@ async function statement(tx: Tx, unitId: string) {
     where l.unit_id = $1 order by j.txn_date, l.id`, [unitId]);
 }
 
+// Whose name a bill carries. The occupier is the company using the unit (or a tenant living in it);
+// the owner is the owner on record. Either falls back to the other.
+async function billTo(tx: Tx, unitId: string, to: 'owner' | 'occupier') {
+  const owner = (await one(tx, `select string_agg(p.full_name, ', ' order by o.share_pct desc) as n from app.ownerships o
+    join app.people p on p.tenant_id = o.tenant_id and p.id = o.person_id where o.unit_id = $1 and o.ends_on is null`, [unitId]))?.n as string | null;
+  const occupier = (await one(tx, `select coalesce(
+      (select o.name from app.organisation_units ou join app.organisations o on o.tenant_id = ou.tenant_id and o.id = ou.organisation_id
+        where ou.unit_id = $1 and ou.ends_on is null limit 1),
+      (select p.full_name from app.occupancies oc join app.people p on p.tenant_id = oc.tenant_id and p.id = oc.person_id
+        where oc.unit_id = $1 and oc.ends_on is null and oc.relation = 'tenant' order by oc.is_primary_contact desc limit 1)) as n`, [unitId]))?.n as string | null;
+  return (to === 'occupier' ? occupier ?? owner : owner ?? occupier)?.slice(0, 160) ?? null;
+}
+
+// The bills of posted runs: for the books, or for one person's own homes and premises.
+export async function billsFor(tx: Tx, unitIds: string[] | null, limit = 60) {
+  return many(tx, `select l.run_id, l.unit_id, l.bill_no, l.bill_to, l.amount_paise, l.gst_paise, l.basis, u.label, r.period_label, r.issue_on, r.due_on,
+      c.name as plan, c.gst_pct, c.basis as plan_basis, r.cost_from, r.cost_to, j.ref as journal_ref,
+      exists (select 1 from app.journals x where x.reverses_id = r.journal_id) as withdrawn
+    from app.billing_run_lines l join app.billing_runs r on r.tenant_id = l.tenant_id and r.id = l.run_id and r.status = 'posted'
+    join app.charge_plans c on c.tenant_id = r.tenant_id and c.id = r.plan_id
+    join app.units u on u.tenant_id = l.tenant_id and u.id = l.unit_id
+    left join app.journals j on j.tenant_id = r.tenant_id and j.id = r.journal_id
+    where ($1::uuid[] is null or l.unit_id = any ($1)) order by r.issue_on desc, l.bill_no desc nulls last limit $2`, [unitIds, limit]);
+}
+
+// A voucher is decided by the approval rules for spending, by amount and place.
+// One voucher, checked and sent through the approval rules for spending.
+export const VOUCHER_INPUT = z.object({ vendorId: uuid.nullable().optional(), payee: z.string().trim().max(120).optional(), description: text(1000), amount: money,
+  tds: rupeesToPaise, accountId: uuid, nodeId: uuid, workOrderId: uuid.nullable().optional(), invoiceNo: optText(60), invoiceDate: date.nullable().optional(),
+  fileId: uuid.nullable().optional() });
+export async function createVoucher(tx: Tx, actor: Actor, audit: Ctx['audit'], b: z.infer<typeof VOUCHER_INPUT>) {
+  const acc = await account(tx, b.accountId);
+  if (!['expense', 'asset', 'liability'].includes(acc.type) || acc.cash_kind || acc.system_key === 'receivables')
+    fail(400, 'Choose what the payment is for: an expense account, a deposit or an advance.', 'invalid');
+  const vendor = b.vendorId ? await one(tx, `select id, name, status, status_note from app.vendors where id = $1`, [b.vendorId]) ?? notFound('That vendor') : null;
+  if (vendor?.status === 'blocked') fail(400, `${vendor.name} is blocked: ${vendor.status_note}`, 'invalid');
+  const payee = vendor?.name ?? b.payee ?? fail(400, 'Say who is to be paid.', 'invalid');
+  const tds = Number(b.tds ?? 0);
+  if (tds >= b.amount) fail(400, 'TDS must be less than the amount.', 'invalid');
+  const node = await nodeRef(tx, b.nodeId);
+  if (b.workOrderId && !await one(tx, `select 1 from app.work_orders where id = $1`, [b.workOrderId])) notFound('That work order');
+  if (b.fileId && !await one(tx, `select 1 from app.files where id = $1 and purpose = 'invoice'`, [b.fileId])) fail(400, 'Upload the invoice again.', 'invalid');
+  if (vendor && b.invoiceNo && await one(tx, `select ref from app.vouchers where vendor_id = $1 and lower(invoice_no) = lower($2) and status <> 'cancelled'`, [vendor.id, b.invoiceNo]))
+    fail(409, `Invoice ${b.invoiceNo} from ${vendor.name} is already on a voucher.`, 'duplicate');
+  if (!vendor && b.invoiceNo && await one(tx, `select ref from app.vouchers where vendor_id is null and lower(payee) = lower($1) and lower(invoice_no) = lower($2) and status <> 'cancelled'`, [payee, b.invoiceNo]))
+    fail(409, `Invoice ${b.invoiceNo} from ${payee} is already on a voucher.`, 'duplicate');
+  const ref = (await one(tx, `select app.next_ref('voucher', 'PV') as ref`))!.ref;
+  const v = await one(tx, `insert into app.vouchers (ref, vendor_id, payee, description, amount_paise, tds_paise, account_id, node_id, work_order_id, invoice_no, invoice_date,
+      file_id, prepared_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+    [ref, vendor?.id ?? null, payee, b.description, b.amount, tds, acc.id, node.id, b.workOrderId ?? null, b.invoiceNo, b.invoiceDate ?? null, b.fileId ?? null, actor.personId]);
+  const res = await engine.propose(tx, actor, { subjectType: 'expense', subjectId: v!.id, title: `${ref}: ${payee}`.slice(0, 200),
+    details: `${b.description}\n${acc.code} ${acc.name}${b.invoiceNo ? `. Invoice ${b.invoiceNo}` : ''}${tds ? `. TDS ${rupee(tds)}; net payable ${rupee(b.amount - tds)}` : ''}`,
+    amountPaise: String(b.amount), scopeNodeId: node.id });
+  await tx.query(`update app.vouchers set approval_request_id = $2 where id = $1`, [v!.id, res!.id]);
+  await audit('finance.voucher', 'voucher', v!.id, `${ref}: ${rupee(b.amount)} to ${payee}, sent for approval as ${res!.ref}`);
+  return { id: v!.id, ref, approvalId: res!.id, approvalRef: res!.ref };
+}
+
+
 export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Services) {
+  // ================================================================ bills
+  app.get('/api/my/bills', async req => run.auth(req, async ({ tx, actor }) => {
+    const homes = await myHomes(tx, actor.personId);
+    return homes.length ? billsFor(tx, homes.map(h => h.id), 36) : [];
+  }));
+  // One bill, to read or print: for the books, or for a person of that home or premises.
+  app.get('/api/bills/:runId/:unitId', async req => run.auth(req, async ({ tx, actor }) => {
+    const p = z.object({ runId: uuid, unitId: uuid }).parse(req.params);
+    await homeOf(tx, actor, p.unitId);
+    const b = (await many(tx, `select l.run_id, l.unit_id, l.bill_no, l.bill_to, l.amount_paise, l.gst_paise, l.basis, u.label, r.period_label, r.issue_on, r.due_on,
+        r.cost_from, r.cost_to, r.pool_paise, c.name as plan, c.gst_pct, c.basis as plan_basis, c.markup_pct, ${PLACE()} as place,
+        exists (select 1 from app.journals x where x.reverses_id = r.journal_id) as withdrawn
+      from app.billing_run_lines l join app.billing_runs r on r.tenant_id = l.tenant_id and r.id = l.run_id and r.status = 'posted'
+      join app.charge_plans c on c.tenant_id = r.tenant_id and c.id = r.plan_id
+      join app.units u on u.tenant_id = l.tenant_id and u.id = l.unit_id join app.property_nodes n on n.tenant_id = u.tenant_id and n.id = u.node_id
+      where l.run_id = $1 and l.unit_id = $2`, [p.runId, p.unitId]))[0] ?? notFound('That bill');
+    const t = await one(tx, `select legal_name, brand_name, registration_no, city from app.tenants`);
+    const s = await settings(tx);
+    return { ...b, issuer: t, howToPay: { upi: s.upi_id, instructions: s.payment_instructions } };
+  }));
+
   // ================================================================ settings and the chart
   app.get('/api/finance/settings', async req => run.auth(req, async ({ tx, actor }) => {
     if (!canViewBooks(actor)) forbidden();
@@ -374,9 +454,14 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
   }));
 
   const planBody = z.object({ name: text(120), frequency: z.enum(['monthly', 'quarterly', 'half_yearly', 'annually', 'once']),
-    basis: z.enum(['area', 'unit_type', 'flat']), areaField: z.enum(['carpet_sqft', 'builtup_sqft', 'super_sqft', 'plot_sqft', 'uds_sqft']).nullable().optional(),
+    basis: z.enum(['area', 'unit_type', 'flat', 'share']), areaField: z.enum(['carpet_sqft', 'builtup_sqft', 'super_sqft', 'plot_sqft', 'uds_sqft']).nullable().optional(),
     rate: rupeesToPaise, unitTypeRates: z.record(z.string().uuid(), z.union([z.number(), z.string()])).default({}),
-    scopeNodeId: uuid, categories: z.array(z.enum(['apartment', 'villa', 'row_house', 'plot', 'commercial', 'other'])).min(1),
+    scopeNodeId: uuid, categories: z.array(z.enum(['apartment', 'villa', 'row_house', 'plot', 'commercial', 'other'])).min(1).default(['apartment', 'villa', 'row_house', 'plot', 'other']),
+    // Homes, shops or offices: when given, these choose the units instead of the categories.
+    spaceUses: z.array(z.enum(['home', 'shop', 'office', 'other'])).min(1).nullable().optional(),
+    billTo: z.enum(['owner', 'occupier']).default('owner'),
+    costAccountIds: z.array(uuid).max(20).default([]), markupPct: z.coerce.number().min(0).max(50).default(0),
+    gstPct: z.coerce.number().refine(v => [0, 5, 12, 18].includes(v), 'is 0, 5, 12 or 18').default(0),
     accountId: uuid, dueDays: z.coerce.number().int().min(0).max(120).default(15), active: z.boolean().default(true) });
 
   async function planValues(tx: Tx, b: z.infer<typeof planBody>) {
@@ -389,6 +474,12 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
       if (n > 0) rates[k] = n;
     }
     if (b.basis === 'unit_type' && !Object.keys(rates).length) fail(400, 'Enter an amount for at least one kind of home.', 'invalid');
+    if (b.basis === 'share') {
+      if (!b.areaField) fail(400, 'Choose which area the costs are shared by.', 'invalid');
+      if (!b.costAccountIds.length) fail(400, 'Choose the expense accounts whose costs are shared.', 'invalid');
+      const accs = await many(tx, `select id, type from app.ledger_accounts where id = any ($1)`, [b.costAccountIds]);
+      if (accs.length !== new Set(b.costAccountIds).size || accs.some(a => a.type !== 'expense')) fail(400, 'Share only expense accounts.', 'invalid');
+    }
     const acc = await account(tx, b.accountId);
     if (!['income', 'funds'].includes(acc.type)) fail(400, 'Bill to an income or fund account.', 'invalid');
     await nodeRef(tx, b.scopeNodeId);
@@ -400,10 +491,12 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
     const b = planBody.parse(req.body);
     const rates = await planValues(tx, b);
     const ref = (await one(tx, `select app.next_ref('plan', 'BP') as ref`))!.ref;
-    const p = await one(tx, `insert into app.charge_plans (ref, name, frequency, basis, area_field, rate_paise, unit_type_rates, scope_node_id, categories, account_id, due_days, active, created_by)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
-      [ref, b.name, b.frequency, b.basis, b.basis === 'area' ? b.areaField : null, b.basis === 'unit_type' ? null : b.rate, rates, b.scopeNodeId, b.categories,
-        b.accountId, b.dueDays, b.active, actor.personId]);
+    const p = await one(tx, `insert into app.charge_plans (ref, name, frequency, basis, area_field, rate_paise, unit_type_rates, scope_node_id, categories, account_id, due_days, active, created_by,
+        space_uses, bill_to, cost_account_ids, markup_pct, gst_pct)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) returning id`,
+      [ref, b.name, b.frequency, b.basis, ['area', 'share'].includes(b.basis) ? b.areaField : null, ['unit_type', 'share'].includes(b.basis) ? null : b.rate, rates,
+        b.scopeNodeId, b.categories, b.accountId, b.dueDays, b.active, actor.personId, b.spaceUses ?? null, b.billTo,
+        b.basis === 'share' ? b.costAccountIds : [], b.basis === 'share' ? b.markupPct : 0, b.gstPct]);
     await audit('finance.plan_created', 'charge_plan', p!.id, `${ref}: ${b.name}`);
     return { id: p!.id, ref };
   }));
@@ -414,12 +507,14 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
     const p = await one(tx, `select * from app.charge_plans where id = $1`, [id]) ?? notFound('That billing plan');
     const b = planBody.parse({ ...{ name: p.name, frequency: p.frequency, basis: p.basis, areaField: p.area_field, rate: p.rate_paise ? Number(p.rate_paise) / 100 : null,
       unitTypeRates: Object.fromEntries(Object.entries(p.unit_type_rates).map(([k, v]) => [k, Number(v) / 100])), scopeNodeId: p.scope_node_id,
-      categories: p.categories, accountId: p.account_id, dueDays: p.due_days, active: p.active }, ...(req.body as object) });
+      categories: p.categories, accountId: p.account_id, dueDays: p.due_days, active: p.active, spaceUses: p.space_uses, billTo: p.bill_to,
+      costAccountIds: p.cost_account_ids, markupPct: Number(p.markup_pct), gstPct: Number(p.gst_pct) }, ...(req.body as object) });
     const rates = await planValues(tx, b);
     await tx.query(`update app.charge_plans set name = $2, frequency = $3, basis = $4, area_field = $5, rate_paise = $6, unit_type_rates = $7, scope_node_id = $8,
-      categories = $9, account_id = $10, due_days = $11, active = $12 where id = $1`,
-      [id, b.name, b.frequency, b.basis, b.basis === 'area' ? b.areaField : null, b.basis === 'unit_type' ? null : b.rate, rates, b.scopeNodeId, b.categories,
-        b.accountId, b.dueDays, b.active]);
+      categories = $9, account_id = $10, due_days = $11, active = $12, space_uses = $13, bill_to = $14, cost_account_ids = $15, markup_pct = $16, gst_pct = $17 where id = $1`,
+      [id, b.name, b.frequency, b.basis, ['area', 'share'].includes(b.basis) ? b.areaField : null, ['unit_type', 'share'].includes(b.basis) ? null : b.rate, rates,
+        b.scopeNodeId, b.categories, b.accountId, b.dueDays, b.active, b.spaceUses ?? null, b.billTo, b.basis === 'share' ? b.costAccountIds : [],
+        b.basis === 'share' ? b.markupPct : 0, b.gstPct]);
     await audit('finance.plan_changed', 'charge_plan', id, `${p.ref} changed`);
     return { ok: true };
   }));
@@ -445,7 +540,7 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
   // A draft run works out each home's charge; nothing reaches the books until it is posted.
   app.post('/api/finance/runs', async req => run.auth(req, async ({ tx, actor, audit }) => {
     if (!canKeepBooks(actor)) forbidden();
-    const b = z.object({ planId: uuid, periodLabel: text(40), issueOn: date, dueOn: date.optional() }).parse(req.body);
+    const b = z.object({ planId: uuid, periodLabel: text(40), issueOn: date, dueOn: date.optional(), costFrom: date.optional(), costTo: date.optional() }).parse(req.body);
     const p = await one(tx, `select * from app.charge_plans where id = $1`, [b.planId]) ?? notFound('That billing plan');
     if (!p.active) fail(400, 'This billing plan is switched off.', 'invalid');
     if (await one(tx, `select 1 from app.billing_runs where plan_id = $1 and lower(period_label) = lower($2) and status <> 'cancelled'`, [p.id, b.periodLabel]))
@@ -455,9 +550,24 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
     const units = await many(tx, `select u.id, u.label, u.unit_type_id, t.name as type, t.category, u.${p.area_field ?? 'super_sqft'}::numeric as area
       from app.units u join app.unit_types t on t.tenant_id = u.tenant_id and t.id = u.unit_type_id
       join app.property_nodes n on n.tenant_id = u.tenant_id and n.id = u.node_id
-      where u.archived_at is null and (n.id = $1 or $1 = any (n.ancestor_ids)) and t.category = any ($2) order by u.label`, [p.scope_node_id, p.categories]);
+      where u.archived_at is null and (n.id = $1 or $1 = any (n.ancestor_ids))
+        and (case when $3::text[] is null then t.category = any ($2) else t.space_use = any ($3) end) order by u.label`, [p.scope_node_id, p.categories, p.space_uses]);
     const lines: { unit_id: string; amount: number; basis: string }[] = [], skipped: { label: string; reason: string }[] = [];
     const areaLabel: Record<string, string> = { carpet_sqft: 'carpet', builtup_sqft: 'built-up', super_sqft: 'super built-up', plot_sqft: 'plot', uds_sqft: 'UDS' };
+    // A share of actual costs (CAM): the period's spending on the chosen accounts, plus the margin, split by area.
+    let pool: number | null = null, costFrom: string | null = null, costTo: string | null = null;
+    if (p.basis === 'share') {
+      const issue = new Date(b.issueOn + 'T00:00:00Z');
+      costFrom = b.costFrom ?? new Date(Date.UTC(issue.getUTCFullYear(), issue.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
+      costTo = b.costTo ?? new Date(Date.UTC(issue.getUTCFullYear(), issue.getUTCMonth(), 0)).toISOString().slice(0, 10);
+      if (costTo < costFrom) fail(400, 'The cost period ends before it starts.', 'invalid');
+      const spent = Number((await one(tx, `select coalesce(sum(l.debit_paise - l.credit_paise), 0)::bigint as v from app.journal_lines l
+        join app.journals j on j.tenant_id = l.tenant_id and j.id = l.journal_id where l.account_id = any ($1) and j.txn_date between $2 and $3`,
+        [p.cost_account_ids, costFrom, costTo]))!.v);
+      pool = Math.round(spent * (1 + Number(p.markup_pct) / 100));
+      if (pool <= 0) fail(400, 'Nothing was spent on these accounts in the cost period, so there is nothing to share.', 'invalid');
+    }
+    const shareArea = p.basis === 'share' ? units.reduce((s, u) => s + (Number(u.area) > 0 ? Number(u.area) : 0), 0) : 0;
     for (const u of units) {
       if (p.basis === 'area') {
         if (!u.area || Number(u.area) <= 0) { skipped.push({ label: u.label, reason: `no ${areaLabel[p.area_field]} area recorded` }); continue; }
@@ -467,35 +577,53 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
         const rate = p.unit_type_rates[u.unit_type_id];
         if (!rate) { skipped.push({ label: u.label, reason: `no amount set for ${u.type}` }); continue; }
         lines.push({ unit_id: u.id, amount: Number(rate), basis: `${u.type}` });
+      } else if (p.basis === 'share') {
+        if (!u.area || Number(u.area) <= 0) { skipped.push({ label: u.label, reason: `no ${areaLabel[p.area_field]} area recorded` }); continue; }
+        const share = Number(u.area) / shareArea;
+        lines.push({ unit_id: u.id, amount: Math.round(pool! * share / 100) * 100,
+          basis: `${Number(u.area).toLocaleString('en-IN')} of ${shareArea.toLocaleString('en-IN')} sq ft ${areaLabel[p.area_field]} (${(share * 100).toFixed(2)}%) of ${rupee(pool!)}` });
       } else lines.push({ unit_id: u.id, amount: Number(p.rate_paise), basis: 'Same for every home' });
     }
     if (!lines.length) fail(400, 'No homes would be charged by this plan. Check its place, kinds of home and rates.', 'invalid');
+    // Whole rupees per bill; what rounding leaves over goes to the largest share, so the bills add up to the pool.
+    if (pool !== null) {
+      const diff = Math.round(pool / 100) * 100 - lines.reduce((s, l) => s + l.amount, 0);
+      if (diff) lines.reduce((a, l) => l.amount > a.amount ? l : a).amount += diff;
+    }
+    const gstOf = (amount: number) => Math.round(amount * Number(p.gst_pct) / 100);
     const ref = (await one(tx, `select app.next_ref('billing_run', 'BR') as ref`))!.ref;
-    const total = lines.reduce((s, l) => s + l.amount, 0);
-    const r = await one(tx, `insert into app.billing_runs (ref, plan_id, period_label, issue_on, due_on, total_paise, units, skipped, created_by)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`, [ref, p.id, b.periodLabel, b.issueOn, due, total, lines.length, JSON.stringify(skipped), actor.personId]);
-    await tx.query(`insert into app.billing_run_lines (run_id, unit_id, amount_paise, basis) select $1, x.u, x.a, x.b
-      from unnest($2::uuid[], $3::bigint[], $4::text[]) as x(u, a, b)`, [r!.id, lines.map(l => l.unit_id), lines.map(l => l.amount), lines.map(l => l.basis)]);
-    await audit('finance.run_drafted', 'billing_run', r!.id, `${ref}: ${p.name} for ${b.periodLabel}, ${lines.length} homes, ${rupee(total)} (draft)`);
-    return { id: r!.id, ref, total, units: lines.length, skipped };
+    const total = lines.reduce((s, l) => s + l.amount, 0), gst = lines.reduce((s, l) => s + gstOf(l.amount), 0);
+    const r = await one(tx, `insert into app.billing_runs (ref, plan_id, period_label, issue_on, due_on, total_paise, units, skipped, created_by, cost_from, cost_to, pool_paise, gst_paise)
+      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+      [ref, p.id, b.periodLabel, b.issueOn, due, total, lines.length, JSON.stringify(skipped), actor.personId, costFrom, costTo, pool, gst]);
+    await tx.query(`insert into app.billing_run_lines (run_id, unit_id, amount_paise, basis, gst_paise) select $1, x.u, x.a, x.b, x.g
+      from unnest($2::uuid[], $3::bigint[], $4::text[], $5::bigint[]) as x(u, a, b, g)`,
+      [r!.id, lines.map(l => l.unit_id), lines.map(l => l.amount), lines.map(l => l.basis), lines.map(l => gstOf(l.amount))]);
+    await audit('finance.run_drafted', 'billing_run', r!.id, `${ref}: ${p.name} for ${b.periodLabel}, ${lines.length} units, ${rupee(total)}${gst ? ` plus GST ${rupee(gst)}` : ''} (draft)`);
+    return { id: r!.id, ref, total, gst, pool, units: lines.length, skipped };
   }));
 
   app.post('/api/finance/runs/:id/post', async req => run.auth(req, async ({ tx, actor, audit }) => {
     if (!canKeepBooks(actor)) forbidden();
-    const r = await one(tx, `select r.*, c.name as plan, c.account_id, c.scope_node_id from app.billing_runs r
+    const r = await one(tx, `select r.*, c.name as plan, c.account_id, c.scope_node_id, c.bill_to from app.billing_runs r
       join app.charge_plans c on c.tenant_id = r.tenant_id and c.id = r.plan_id where r.id = $1 for update of r`, [idParam.parse(req.params).id]) ?? notFound('That billing run');
     if (r.status !== 'draft') fail(409, 'Only a draft run can be posted.', 'closed');
-    const lines = await many(tx, `select l.unit_id, l.amount_paise, l.basis, u.node_id from app.billing_run_lines l join app.units u on u.tenant_id = l.tenant_id and u.id = l.unit_id
-      where l.run_id = $1`, [r.id]);
+    const lines = await many(tx, `select l.unit_id, l.amount_paise, l.gst_paise, l.basis, u.node_id, u.label from app.billing_run_lines l
+      join app.units u on u.tenant_id = l.tenant_id and u.id = l.unit_id where l.run_id = $1 order by u.label`, [r.id]);
     const recv = await systemAccount(tx, 'receivables');
-    const total = lines.reduce((s, l) => s + Number(l.amount_paise), 0);
+    const total = lines.reduce((s, l) => s + Number(l.amount_paise), 0), gst = lines.reduce((s, l) => s + Number(l.gst_paise), 0);
     const j = await post(tx, actor, { kind: 'charge', date: r.issue_on, dueOn: r.due_on, narration: `${r.plan}: ${r.period_label}`, source: 'billing',
-      lines: [...lines.map(l => ({ accountId: recv.id, debit: Number(l.amount_paise), unitId: l.unit_id, nodeId: l.node_id, memo: l.basis })),
-        { accountId: r.account_id, credit: total, nodeId: r.scope_node_id, memo: `${lines.length} homes` }] });
-    await tx.query(`update app.billing_runs set status = 'posted', journal_id = $2, posted_by = $3, posted_at = now(), total_paise = $4 where id = $1`,
-      [r.id, j.id, actor.personId, total]);
-    await audit('finance.run_posted', 'billing_run', r.id, `${r.ref} posted as ${j.ref}: ${lines.length} homes charged ${rupee(total)}`);
-    return { journal: j, total, units: lines.length };
+      lines: [...lines.map(l => ({ accountId: recv.id, debit: Number(l.amount_paise) + Number(l.gst_paise), unitId: l.unit_id, nodeId: l.node_id,
+          memo: Number(l.gst_paise) ? `${l.basis}; GST ${rupee(Number(l.gst_paise))}` : l.basis })),
+        { accountId: r.account_id, credit: total, nodeId: r.scope_node_id, memo: `${lines.length} units` },
+        ...(gst ? [{ accountId: (await systemAccount(tx, 'gst_output')).id, credit: gst, nodeId: r.scope_node_id, memo: 'GST on the bills' }] : [])] });
+    // Each bill gets its own number and the name it is addressed to: the owner, or the company or tenant occupying the unit.
+    for (const l of lines) await tx.query(`update app.billing_run_lines set bill_no = app.next_ref('bill', 'BL'), bill_to = $3 where run_id = $1 and unit_id = $2`,
+      [r.id, l.unit_id, await billTo(tx, l.unit_id, r.bill_to)]);
+    await tx.query(`update app.billing_runs set status = 'posted', journal_id = $2, posted_by = $3, posted_at = now(), total_paise = $4, gst_paise = $5 where id = $1`,
+      [r.id, j.id, actor.personId, total, gst]);
+    await audit('finance.run_posted', 'billing_run', r.id, `${r.ref} posted as ${j.ref}: ${lines.length} bills, ${rupee(total)}${gst ? ` plus GST ${rupee(gst)}` : ''}`);
+    return { journal: j, total, gst, units: lines.length };
   }));
 
   app.post('/api/finance/runs/:id/cancel', async req => run.auth(req, async ({ tx, actor, audit }) => {
@@ -565,39 +693,6 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
     return { ok: true };
   }));
 
-  // A voucher is decided by the approval rules for spending, by amount and place.
-  // One voucher, checked and sent through the approval rules for spending.
-  const VOUCHER_INPUT = z.object({ vendorId: uuid.nullable().optional(), payee: z.string().trim().max(120).optional(), description: text(1000), amount: money,
-    tds: rupeesToPaise, accountId: uuid, nodeId: uuid, workOrderId: uuid.nullable().optional(), invoiceNo: optText(60), invoiceDate: date.nullable().optional(),
-    fileId: uuid.nullable().optional() });
-  async function createVoucher(tx: Tx, actor: Actor, audit: Ctx['audit'], b: z.infer<typeof VOUCHER_INPUT>) {
-    const acc = await account(tx, b.accountId);
-    if (!['expense', 'asset', 'liability'].includes(acc.type) || acc.cash_kind || acc.system_key === 'receivables')
-      fail(400, 'Choose what the payment is for: an expense account, a deposit or an advance.', 'invalid');
-    const vendor = b.vendorId ? await one(tx, `select id, name, status, status_note from app.vendors where id = $1`, [b.vendorId]) ?? notFound('That vendor') : null;
-    if (vendor?.status === 'blocked') fail(400, `${vendor.name} is blocked: ${vendor.status_note}`, 'invalid');
-    const payee = vendor?.name ?? b.payee ?? fail(400, 'Say who is to be paid.', 'invalid');
-    const tds = Number(b.tds ?? 0);
-    if (tds >= b.amount) fail(400, 'TDS must be less than the amount.', 'invalid');
-    const node = await nodeRef(tx, b.nodeId);
-    if (b.workOrderId && !await one(tx, `select 1 from app.work_orders where id = $1`, [b.workOrderId])) notFound('That work order');
-    if (b.fileId && !await one(tx, `select 1 from app.files where id = $1 and purpose = 'invoice'`, [b.fileId])) fail(400, 'Upload the invoice again.', 'invalid');
-    if (vendor && b.invoiceNo && await one(tx, `select ref from app.vouchers where vendor_id = $1 and lower(invoice_no) = lower($2) and status <> 'cancelled'`, [vendor.id, b.invoiceNo]))
-      fail(409, `Invoice ${b.invoiceNo} from ${vendor.name} is already on a voucher.`, 'duplicate');
-    if (!vendor && b.invoiceNo && await one(tx, `select ref from app.vouchers where vendor_id is null and lower(payee) = lower($1) and lower(invoice_no) = lower($2) and status <> 'cancelled'`, [payee, b.invoiceNo]))
-      fail(409, `Invoice ${b.invoiceNo} from ${payee} is already on a voucher.`, 'duplicate');
-    const ref = (await one(tx, `select app.next_ref('voucher', 'PV') as ref`))!.ref;
-    const v = await one(tx, `insert into app.vouchers (ref, vendor_id, payee, description, amount_paise, tds_paise, account_id, node_id, work_order_id, invoice_no, invoice_date,
-        file_id, prepared_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
-      [ref, vendor?.id ?? null, payee, b.description, b.amount, tds, acc.id, node.id, b.workOrderId ?? null, b.invoiceNo, b.invoiceDate ?? null, b.fileId ?? null, actor.personId]);
-    const res = await engine.propose(tx, actor, { subjectType: 'expense', subjectId: v!.id, title: `${ref}: ${payee}`.slice(0, 200),
-      details: `${b.description}\n${acc.code} ${acc.name}${b.invoiceNo ? `. Invoice ${b.invoiceNo}` : ''}${tds ? `. TDS ${rupee(tds)}; net payable ${rupee(b.amount - tds)}` : ''}`,
-      amountPaise: String(b.amount), scopeNodeId: node.id });
-    await tx.query(`update app.vouchers set approval_request_id = $2 where id = $1`, [v!.id, res!.id]);
-    await audit('finance.voucher', 'voucher', v!.id, `${ref}: ${rupee(b.amount)} to ${payee}, sent for approval as ${res!.ref}`);
-    return { id: v!.id, ref, approvalId: res!.id, approvalRef: res!.ref };
-  }
-
   app.post('/api/finance/vouchers', async req => run.auth(req, async ({ tx, actor, audit }) => {
     if (!canPrepare(actor)) forbidden();
     return createVoucher(tx, actor, audit, VOUCHER_INPUT.parse(req.body));
@@ -660,6 +755,9 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
     const j = await post(tx, actor, { kind: 'payment', date: b.date, narration: `${v.ref}: ${v.payee}. ${v.description}`.slice(0, 500), reference: b.reference,
       mode: b.mode, vendorId: v.vendor_id, source: 'voucher', fileId: v.file_id, lines });
     await tx.query(`update app.vouchers set status = 'paid', journal_id = $2 where id = $1`, [v.id, j.id]);
+    // An operator's invoice paid through this voucher is marked paid for both sides.
+    await tx.query(`update app.operator_invoices set status = 'paid', paid_on = $2, paid_reference = $3 where voucher_id = $1 and status = 'accepted'`,
+      [v.id, b.date, b.reference ?? j.ref]);
     await audit('finance.voucher_paid', 'voucher', v.id, `${v.ref} paid as ${j.ref}: ${rupee(amount - tds)} to ${v.payee}${tds ? ` (TDS ${rupee(tds)})` : ''}`);
     return j;
   }));
@@ -675,6 +773,9 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
       throw new Error('cannot close approval');
     });
     await tx.query(`update app.vouchers set status = 'cancelled', cancelled_note = $2 where id = $1`, [v.id, b.note]);
+    // An operator's invoice behind this voucher goes back to the operator as disputed, with the reason.
+    await tx.query(`update app.operator_invoices set status = 'disputed', dispute_note = $2, decided_by = $3, decided_at = now()
+      where voucher_id = $1 and status = 'accepted'`, [v.id, `Payment voucher cancelled: ${b.note}`.slice(0, 1000), actor.personId]);
     await audit('finance.voucher_cancelled', 'voucher', v.id, `${v.ref} cancelled: ${b.note}`);
     return { ok: true };
   }));

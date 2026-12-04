@@ -109,3 +109,39 @@ export async function siteScorecard(tx: Tx, days = 30, categories: string[] | nu
     pendingApprovals: approvals?.n ?? 0, contractStaff: staff?.n ?? 0,
   };
 }
+
+// How a site did over a past period (a calendar month for an invoice's service credit): the jobs raised
+// in it and whether they were answered and fixed within time, and the planned checks due in it.
+export async function periodScore(tx: Tx, from: string, to: string, categories: string[] | null = null) {
+  const sla = await siteSla(tx);
+  const tz = (await one(tx, `select timezone from app.tenants`))!.timezone as string;
+  const now = { tz, ...localNow(tz) };
+  const jobs = await many(tx, `select w.id, w.priority, w.status, w.created_at, w.completed_at, ${RESPONDED_AT()} as responded_at
+      from app.work_orders w join app.tenants t on t.id = w.tenant_id
+     where w.kind in ('request', 'incident') and w.status <> 'cancelled' and ($3::text[] is null or w.category = any ($3))
+       and (w.created_at at time zone t.timezone)::date between $1::date and $2::date`, [from, to, categories]);
+  let respDue = 0, respMet = 0, fixDue = 0, fixMet = 0;
+  for (const j of jobs) {
+    const c = jobClocks(sla, j);
+    if (c.response.state !== 'ok' && c.response.state !== 'risk') { respDue++; if (c.response.state === 'met') respMet++; }
+    if (c.fix.state !== 'ok' && c.fix.state !== 'risk') { fixDue++; if (c.fix.state === 'met') fixMet++; }
+  }
+  const routines = await many(tx, `select r.*, '' as place from app.routines r where r.archived_at is null
+    and ($1::text[] is null or r.category = any ($1))`, [categories]);
+  const last = to < now.day ? to : addDays(now.day, -1);
+  const planned = last >= from ? (await routineDays(tx, routines, from, last, now)).filter(d => d.status !== 'upcoming') : [];
+  return { from, to, target: sla.planned_compliance_target_pct, jobs: jobs.length, fixDue, responseDue: respDue,
+    fixPct: pct(fixMet, fixDue), responsePct: pct(respMet, respDue),
+    plannedDue: planned.length, plannedPct: pct(planned.filter(d => d.status === 'done' && !d.late).length, planned.length) };
+}
+
+// The service credit an operator owes for a period: for each measure below the target (requests fixed
+// within time, planned checks on time), the points short, times the contract's rate per point, up to
+// the cap. Only measures with something to measure count.
+export function serviceCredit(score: { target: number; fixPct: number | null; plannedPct: number | null },
+  terms: { perPoint: number; cap: number }) {
+  const short = (v: number | null) => v === null ? 0 : Math.max(0, score.target - v);
+  const points = Math.round((short(score.fixPct) + short(score.plannedPct)) * 10) / 10;
+  const pctOfFee = Math.min(terms.cap, Math.round(points * terms.perPoint * 100) / 100);
+  return { points, pctOfFee };
+}
