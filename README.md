@@ -49,6 +49,19 @@ A month closed: bills raised, collected, paid and reconciled.
 | Bookings | The party hall, courts and the meeting room: hours, slots, longest booking, how far ahead, how often a home or office may book, a fee per booking or per hour, a refundable deposit, and whether the desk confirms first. Homes see when a facility is free, not who booked it. Fees and deposits go on the unit's dues through the ledger. They come back on a timely cancellation, the fee is kept on a late one, and the deposit comes back after the booking, less anything kept for damage, with the reason. Overlapping bookings are refused in the database. |
 | Demo month | On the campus, November is ready to close: bills raised, collected, the bank matched. December's bills are out, including CAM on November's costs for the office block and the arcade. Demo Facility Services' December invoice is paid at the campus and waiting at Palm Meadows; Maple Court's is ready for the operator's office to raise. There is a purchase at each step of Buying, four weeks of bookings, and a party hall request waiting for the desk. |
 
+## The rebuild, phase 4: scorecards and the demo campus (December 2026)
+
+How each site was looked after, month by month, for the operator and for the committee alike.
+
+| Area | What works |
+| --- | --- |
+| Site scorecard | A calendar month against its targets: requests answered and fixed within time and planned checks on time (against the contract's target), patrol rounds with every checkpoint scanned (95%) and rostered shifts attended (98%). Each target shows as a bar with its target and whether it was met or by how much it fell short; the months before it, month by month; where it fell short (the late requests and the planned checks missed, skipped, blocked or late); jobs by kind of work; the gate, bookings and, for those who see the books, collection. A module a site does not use (check-in, patrol checkpoints) is not measured, so it never counts against the site. For the committee and those who run the site; not for residents. |
+| Portfolio by month | Each site's last month and this month so far: how many targets were met and the service credit it earns the client on the contract's terms; a list of what needs attention (targets missed, jobs late now, invoices not raised or disputed, renewals due); each site opens to its scorecard. |
+| The client's monthly report | One report, printed by the operator for its client and opened by the committee on the site: the targets, the service credit and the invoices it touches (the invoiced figures beside today's), the month in figures, month by month, jobs by kind of work, what fell short, incidents and what comes next month. A site run by its association gets the same report without the contract parts. The fee and the credit are for those who see the books; the operator never sees the site's collections. |
+| AGM pack | The annual pack becomes the AGM pack: a draft agenda (with the operator's contract renewal on it when it ends), the year's scorecard month by month, the operator's contract and invoices, and draft resolutions (accounts, auditor, budget and charges, the contract) with blanks for the meeting. |
+| Demo campus | Riverside Commons has at least 60 days of history from the first of a month (jobs, planned checks, patrol scans, check-ins with an occasional absence, the gate, handovers and court bookings), the older month a little weaker than the recent one. Each generator fills the days before its earliest record once, then tops up every hour. |
+| Demo scripts | 15 minutes for each buyer, the operator and the association, and a route for both together: [docs/DEMO.md](docs/DEMO.md). |
+
 ## What the original Phase 1 delivered
 
 | Area | What works |
@@ -174,7 +187,7 @@ npm run build && node --env-file=.env dist/server/main.js
 
 The app does not read `.env` by itself, so pass `--env-file=.env` (or export the values). Open http://riverside-commons.localhost:8080 (the demo campus: choose a role on the sign-in page), http://demo-fs.localhost:8080 (the operator's portfolio: 90000 50100), or the older samples http://maple-court.localhost:8080, http://riverside-greens.localhost:8080 and http://palm-meadows.localhost:8080 (administrators 90000 10001, 90000 20001 and 90000 30001). Demo communities show the sign-in code on screen. All sample data is invented.
 
-`npm test` runs 140 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
+`npm test` runs 147 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
 
 Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and [docs/HANDOVER.md](docs/HANDOVER.md).
 
@@ -183,14 +196,16 @@ Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and 
 ```
 db/migrations/      SQL schema, row-level security, sign-in and platform functions
 server/src/         API (Fastify, TypeScript)
-  services/         approval engine, ledger, SLA clocks and scorecards (sla.ts), CSV import, files, audit, storage
-  routes/           one file per area; now.ts (each role's home), operator.ts (portfolio), site.ts (shifts, companies)
-web/src/            phone-first web app (React); pages/Homes.tsx (role homes), pages/Portfolio.tsx, theme.ts (backgrounds)
-seed/               synthetic sample communities; campus.ts (Riverside Commons and Demo Facility Services)
+  services/         approval engine, ledger, SLA clocks (sla.ts), monthly scorecards (scorecard.ts), the monthly report
+                    and AGM draft (reports.ts), CSV import, files, audit, storage
+  routes/           one file per area; now.ts (each role's home), operator.ts (portfolio), site.ts (shifts, companies),
+                    scorecard.ts (scorecards and the monthly report, both sides)
+web/src/            phone-first web app (React); pages/Homes.tsx (role homes), pages/Portfolio.tsx, pages/Scorecard.tsx, theme.ts (backgrounds)
+seed/               synthetic sample communities; campus.ts (Riverside Commons and Demo Facility Services); history.ts (how far back)
 scripts/            database set-up, onboarding command
 infra/azure/        Terraform module and the three installation types
 test/               isolation, sign-in, permission, approval and property tests
-docs/               architecture, security and DPDP, onboarding, learnings from JAOA
+docs/               architecture, security and DPDP, onboarding, learnings from JAOA, demo scripts
 ```
 
 ## Onboarding a community

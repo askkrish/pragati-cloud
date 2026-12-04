@@ -65,6 +65,13 @@ operators ─┬─ operator_clients ── service_contracts ── contract_si
 * **Bookings.** `facilities` gain booking rules; `bookings` holds each booking. A trigger, holding a lock per facility, refuses overlapping live bookings. Fees and deposits are posted with source `booking` (receivables, bookings income, deposits held), reversed or returned through the ledger. New permission `bookings.manage` (helpdesk, site and facility managers).
 * **The month's close** (`routes/money.ts`) and **Buying** (`routes/buying.ts`) read existing tables only.
 
+## Scorecards and reports (Phase 4)
+
+* **The card.** `rangeCard` in `services/scorecard.ts` measures any run of days (`monthCard` a calendar month) in the site's own transaction: requests answered and fixed within time and planned checks on time come from `periodScore`; patrol rounds count a due round complete when every checkpoint was scanned that day, from the site's first scan; attendance counts each rostered shift (the standing shift on the membership, or the day's roster change; none on a day off) against check-ins, for each person from their first check-in or the day they joined, and from the site's first check-in. A measure with nothing to measure is null and never counts against the site. The month that holds today is measured to yesterday for planned work, shifts and rounds, and is marked partial.
+* **Who sees it.** The site's routes (`/api/scorecard`, `/api/reports/monthly`) need `operations.manage` or `committees.view`; the site's collections only with the books (`canViewBooks`). The operator's routes (`/api/operator/sites/:id/scorecard`, `/report`) check the site is under one of the operator's own contracts in an operator transaction, then read the site in a site transaction (never both at once), with `money: false`.
+* **The report.** `monthlyReport` in `services/reports.ts` takes the contract covering the month (a management contract first; the operator's own on its side), measures only the work it covers (`categoriesFor`), and works out the service credit on the contract's terms; an issued invoice carrying that month's credit is shown with the figures it was prepared on. The AGM pack adds the year's `rangeCard`, the months' `trend`, the contract and its invoices, and `agmDraft` (agenda and resolutions; nothing is sent).
+* **Demo history.** `seed/history.ts` sets the start (the first of the month 60 days back); each campus generator fills the days before its earliest record once, then tops up. Charged bookings are made no earlier than 30 days back, so nothing is posted into a closed month.
+
 ## Data model (Phase 1)
 
 ```

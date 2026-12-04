@@ -15,6 +15,7 @@ JAOA Pragati, the system Jains Ansruta Owners Association uses today, is a separ
 | Code | https://github.com/askkrish/pragati-cloud (main branch; currently public) |
 | Rules for Codex | [AGENTS.md](../AGENTS.md) |
 | Features, module by module | [README.md](../README.md) |
+| Demo scripts | [docs/DEMO.md](DEMO.md) |
 | Architecture | [docs/architecture.md](architecture.md) |
 | Security and India's data protection law | [docs/security-and-dpdp.md](security-and-dpdp.md) |
 | Adding a community | [docs/onboarding-a-community.md](onboarding-a-community.md) |
@@ -71,6 +72,8 @@ Palm Meadows (the older sample, association-run):
 
 Demo data is refreshed every hour by the job `caj-pragati-pilot-demo`: new checks, and on the campus new job history, fresh open jobs, gate entries, check-ins, checkpoint scans and shift handovers.
 
+Scorecards and the two demos (Phase 4): the 15-minute scripts for the operator and for the association, and a route for both together, are in [DEMO.md](DEMO.md). Priya's portfolio shows each site's last month and this month, the service credits earned and what needs attention; each site opens to its scorecard and the client's monthly report. On the campus, Vasudevan (More, Scorecard) sees the same scorecard and report, and Report packs has the AGM pack with a draft agenda and resolutions. The campus keeps at least 60 days of history from the first of a month.
+
 A month of money to show (Phase 3): sign in as Geetha, the treasurer. Money opens with "Closing November": bills raised, collected, bills paid and the bank matched are done, so close November. December's CAM bills for the office block and the arcade share November's actual costs, with GST; Kavitha (O-301) sees them as bills addressed to Brightline Analytics. Under Bills to pay, Demo Facility Services' December invoice is paid; at Palm Meadows (switch on the sign-in page; treasurer Rajesh Sharma) the same operator's invoice waits to be accepted or disputed. At the operator's address, Priya raises Maple Court's invoice and sees the service credit worked out. Buying has a purchase at each step. Under Bookings, Lakshmi books the party hall; Nisha (helpdesk) confirms Farida's waiting request on the bookings desk.
 
 A day on the campus to show (Phase 2): sign in as Murugan, the day guard, and check in with a selfie; two deliveries are waiting at the gate for A-702 and O-301. Sign in as Lakshmi (A-702) or Kavitha (O-301) to let them in from the app, or invite a guest with a 6-digit pass; back as Murugan, let the visitor in and scan a checkpoint (the labels are under More, Patrol checkpoints, as Karthik). Murugan takes over last night's handover; Karthik, the day supervisor, sees attendance, patrol progress and the handovers to sign off on My team today, and changes the roster. Murugan is left unchecked-in each day so the check-in can be shown, which also makes him "not checked in" (and then late) on the supervisor's screen.
@@ -84,7 +87,7 @@ Browser ──HTTPS──▶ Web app (Container App ca-pragati-pilot-web, Node 2
                       └──▶ Anthropic API (Ask Pragathi and reading; off until the key is set)
 
 GitHub main ──▶ GitHub Actions deploy-pilot.yml:
-                tests → Terraform apply → image to registry → migrations job → switch app → demo data job → 46 live checks
+                tests → Terraform apply → image to registry → migrations job → switch app → demo data job → 49 live checks
 ```
 
 The pilot uses Azure free allowances. Before a community stores real data, move it to the production module `infra/azure/modules/pragati` (Front Door with firewall, standby database, Key Vault, private endpoints).
