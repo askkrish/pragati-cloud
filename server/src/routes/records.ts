@@ -3,10 +3,11 @@ import type { Runner, Services } from '../app.ts';
 import { many, one } from '../db.ts';
 import { fail, forbidden, notFound } from '../errors.ts';
 import { saveUpload } from '../services/files.ts';
+import { myHomes } from '../services/operations.ts';
 import { idParam, z } from './z.ts';
 import { audienceOf, seesDocument, seesNotice } from './notices.ts';
 
-const PURPOSES = ['approval_letter', 'ownership_document', 'other', 'work_photo', 'contract', 'quotation', 'invoice', 'payment_proof', 'document', 'notice', 'evidence', 'avatar'] as const;
+const PURPOSES = ['approval_letter', 'ownership_document', 'other', 'work_photo', 'contract', 'quotation', 'invoice', 'payment_proof', 'document', 'notice', 'evidence', 'avatar', 'attendance'] as const;
 const OPS = ['operations.view', 'operations.update', 'operations.manage'];
 
 export async function recordRoutes(app: FastifyInstance, run: Runner, svc: Services) {
@@ -14,9 +15,11 @@ export async function recordRoutes(app: FastifyInstance, run: Runner, svc: Servi
     const purpose = z.enum(PURPOSES).parse((req.query as Record<string, string>).purpose);
     // Photos of work, and proof of a payment: staff, and owners or residents for their own home.
     if (purpose === 'work_photo' || purpose === 'payment_proof') {
-      const home = await one(c.tx, `select 1 from app.ownerships where person_id = $1 and ends_on is null
-        union select 1 from app.occupancies where person_id = $1 and ends_on is null`, [c.actor.personId]);
+      const home = (await myHomes(c.tx, c.actor.personId)).length > 0;
       if (!home && !OPS.some(p => c.actor.canAnywhere(p))) forbidden();
+    } else if (purpose === 'attendance') {
+      // A selfie at check-in: people who work shifts on the site.
+      if (!await one(c.tx, `select 1 from app.memberships where person_id = $1 and status = 'active' and shift_id is not null`, [c.actor.personId])) forbidden();
     } else if (purpose === 'avatar') {
       // Anyone signed in may upload their own photo; it is attached to them separately.
     } else if (purpose === 'evidence') {
@@ -47,6 +50,7 @@ export async function recordRoutes(app: FastifyInstance, run: Runner, svc: Servi
         || (f.purpose === 'ownership_document' && actor.canAnywhere('people.view'))
         || (f.purpose === 'other' && actor.canAnywhere('audit.view'))
         || (f.purpose === 'contract' && staff)
+        || (f.purpose === 'attendance' && actor.canAnywhere('workforce.manage'))
         || (f.purpose === 'avatar' && !!await one(tx, `select 1 from app.people where photo_file_id = $1 and archived_at is null`, [f.id]))
         || (f.purpose === 'evidence' && (staff || !!await one(tx, `select 1 from app.handovers where (file_id = $1 or response_file_id = $1) and recipient_id = $2`, [f.id, actor.personId])))
         || (f.purpose === 'quotation' && (actor.canAnywhere('procurement.view') || actor.canAnywhere('procurement.manage')))

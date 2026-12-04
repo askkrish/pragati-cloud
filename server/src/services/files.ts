@@ -26,6 +26,7 @@ const ALLOWED: Record<string, string[]> = {
   notice: ['application/pdf', 'image/png', 'image/jpeg'],
   evidence: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'],
   avatar: ['image/jpeg', 'image/png', 'image/webp'],
+  attendance: ['image/jpeg', 'image/png', 'image/webp'],
 };
 
 export async function saveUpload(c: Ctx, storage: Storage, part: MultipartFile, purpose: string) {

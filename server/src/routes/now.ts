@@ -11,6 +11,8 @@ import { myHomes, IN_SCOPE, PLACE, routineDays, seeScopes, visibleRoutines } fro
 import { localNow, zonedInstant } from '../services/schedule.ts';
 import { clock, jobClocks, RESPONDED_AT, siteScorecard, siteSla, type Clock, type Sla } from '../services/sla.ts';
 import { siteBrand } from './community.ts';
+import { gateBoard, gateForMe } from './gate.ts';
+import { myDuty, patrolsToday, rosterToday } from './workforce.ts';
 
 export type NowItem = { type: 'job' | 'check' | 'approval'; id: string; ref: string | null; title: string; place: string | null;
   who: string | null; status: string; priority?: string; kind?: string; category?: string; clock: Clock | null; response?: Clock | null;
@@ -107,6 +109,8 @@ export async function nowFor(c: Ctx) {
     operator: brand.operator ? { name: brand.operator.name, contractRef: brand.operator.contract_ref, client: brand.operator.client } : null,
     duty: actor.duty, items: [] as NowItem[] };
   if (home === 'off_duty') return out;
+  // People on shifts see their shift and whether they have checked in.
+  if (['gate', 'rounds', 'jobs', 'team', 'inbox', 'site'].includes(home)) out.myDuty = await myDuty(tx, actor);
   const scopes = actor.canAnywhere('operations.view') || actor.canAnywhere('operations.manage') ? seeScopes(actor) : undefined;
   const add = (xs: NowItem[]) => (out.items as NowItem[]).push(...xs);
 
@@ -116,6 +120,8 @@ export async function nowFor(c: Ctx) {
       add(patrols);
       add(await jobs(tx, sla, { raisedBy: actor.personId }));
       out.counts = { patrolsDone: patrols.filter(p => p.status === 'done').length, patrols: patrols.length };
+      out.gate = await gateBoard(tx);
+      out.patrols = await patrolsToday(tx, actor, true);
       break;
     }
     case 'rounds': {
@@ -139,6 +145,16 @@ export async function nowFor(c: Ctx) {
       add(checks.filter(x => ['missed', 'due', 'blocked'].includes(x.status)));
       add(work.filter(j => j.clock?.state === 'late' || j.clock?.state === 'risk' || !j.who));
       out.staff = await staffOnDuty(tx);
+      if (actor.canAnywhere('workforce.manage')) {
+        out.roster = await rosterToday(tx);
+        out.patrols = await patrolsToday(tx, actor, false);
+        out.handovers = await many(tx, `select h.id, h.day::text as day, h.team, h.body, h.issues, h.written_at, h.acknowledged_at,
+            s.name as shift, w.full_name as written_by, a.full_name as acknowledged_by
+          from app.shift_handovers h join app.shifts s on s.tenant_id = h.tenant_id and s.id = h.shift_id
+          join app.people w on w.tenant_id = h.tenant_id and w.id = h.written_by
+          left join app.people a on a.tenant_id = h.tenant_id and a.id = h.acknowledged_by
+          where h.signed_off_at is null order by h.written_at desc limit 10`);
+      }
       out.counts = { checks: checks.length, checksDone: checks.filter(x => x.status === 'done').length,
         missed: checks.filter(x => x.status === 'missed').length, unassigned: work.filter(j => !j.who).length,
         late: work.filter(j => j.clock?.state === 'late').length };
@@ -161,6 +177,11 @@ export async function nowFor(c: Ctx) {
         inProgress: work.filter(j => ['in_progress', 'on_hold'].includes(j.status)).length,
         toCheck: work.filter(j => j.status === 'done').length };
       out.staff = await staffOnDuty(tx);
+      if (actor.canAnywhere('workforce.manage')) out.roster = await rosterToday(tx);
+      if (actor.canAnywhere('gate.view') || actor.canAnywhere('gate.operate')) {
+        const g = await gateBoard(tx);
+        out.gate = { today: g.today, inside: g.inside.length, waiting: g.waiting.filter((e: any) => e.status === 'waiting').length, expected: g.expected.length };
+      }
       break;
     }
     case 'decisions':
@@ -175,6 +196,7 @@ export async function nowFor(c: Ctx) {
       add(await jobs(tx, sla, { raisedBy: actor.personId, includeDone: true }));
       add(await myVotes(tx, actor.personId));
       out.counts = { homes: homes.length };
+      out.visitors = await gateForMe(tx, actor);
       break;
     }
   }

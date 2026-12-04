@@ -89,9 +89,10 @@ export async function loadActor(tx: Tx, userId: string, phone: string): Promise<
     `select r.key, r.name, r.permissions, r.home, m.scope_node_id, n.name as scope_name, m.contract_id,
             m.contract_id is null or coalesce(app.contract_live(c.status, c.starts_on, c.ends_on, (now() at time zone t.timezone)::date), false)
               as contract_live,
-            s.name as shift_name, to_char(s.starts_at, 'HH24:MI') as shift_starts, to_char(s.ends_at, 'HH24:MI') as shift_ends,
+            s.id as shift_id, s.name as shift_name, to_char(s.starts_at, 'HH24:MI') as shift_starts, to_char(s.ends_at, 'HH24:MI') as shift_ends,
             s.grace_minutes, extract(hour from now() at time zone t.timezone)::int * 60
-              + extract(minute from now() at time zone t.timezone)::int as local_min
+              + extract(minute from now() at time zone t.timezone)::int as local_min,
+            (now() at time zone t.timezone)::date::text as today, ((now() at time zone t.timezone)::date - 1)::text as yesterday
        from app.memberships m
        join app.roles r on r.tenant_id = m.tenant_id and r.id = m.role_id and r.archived_at is null
        join app.tenants t on t.id = m.tenant_id
@@ -100,12 +101,17 @@ export async function loadActor(tx: Tx, userId: string, phone: string): Promise<
        left join app.shifts s on s.tenant_id = m.tenant_id and s.id = m.shift_id
       where m.person_id = $1 and m.status = 'active'`, [person.id]);
   if (!rows.length) return null;
+  // Roster changes (leave, a swapped or extra shift) for today and last night.
+  const { rosterChanges, shiftNow } = await import('./services/roster.ts');
+  const changes = (await rosterChanges(tx, [person.id], [rows[0].today, rows[0].yesterday])).get(person.id) ?? [];
+  const clock = { localMin: rows[0].local_min, today: rows[0].today, yesterday: rows[0].yesterday };
   const duty: Duty = { offDuty: false, nextShift: null, contractEnded: false };
   const grants: Grant[] = [];
   let next: { name: string; startsAt: string; wait: number } | null = null;
   for (const r of rows) {
     if (!r.contract_live) { duty.contractEnded = true; continue; }
-    if (r.shift_name && !onShift(r.local_min, r.shift_starts, r.shift_ends, r.grace_minutes)) {
+    const standing = r.shift_id ? { id: r.shift_id, name: r.shift_name, starts: r.shift_starts, ends: r.shift_ends, grace: r.grace_minutes } : null;
+    if (standing && !shiftNow(standing, changes, clock)) {
       duty.offDuty = true;
       // The next start of this shift, from now.
       const wait = (toMin(r.shift_starts) - r.grace_minutes - r.local_min + 1440) % 1440;
