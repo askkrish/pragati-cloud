@@ -53,7 +53,7 @@ export function GoToRef({ refText }: { refText: string }) {
 }
 
 // ------------------------------------------------------------------ QR labels for places
-function QrImage({ text, size = 160 }: { text: string; size?: number }) {
+export function QrImage({ text, size = 160 }: { text: string; size?: number }) {
   const [svg, setSvg] = useState('');
   useEffect(() => { QRCode.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }).then(setSvg).catch(() => setSvg('')); }, [text]);
   return <span className="qr" style={{ width: size, height: size }} dangerouslySetInnerHTML={{ __html: svg }} />;

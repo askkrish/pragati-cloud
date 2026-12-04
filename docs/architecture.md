@@ -48,6 +48,15 @@ operators ─┬─ operator_clients ── service_contracts ── contract_si
 * Sessions belong either to a site or to an operator (`num_nonnulls(tenant_id, operator_id) = 1`), and work only at that address.
 * The pilot's single shared address (`PRAGATI_DEMO_HOST`) lets a visitor pick a demo site or demo operator; the choice is a cookie checked against `app.demo_places()`, so real communities are never reachable that way.
 
+## The gate and the workforce (Phase 2)
+
+* **Gate.** `gate_passes` (made by a home or office: a 6-digit code, a window, one visit or many) and `gate_entries` (each visitor at the gate: waiting for the unit's answer, allowed or not, inside, left or turned away; approved by pass, in the app or by the guard on the unit's word, with a note). The guard's screens show unit labels only, never residents' names or numbers; a home or office sees only its own units' visitors. `app.purge_gate_details()` clears visitors' names, numbers and vehicles after 90 days (the demo refresh calls `platform.purge_gate_details` for every site).
+* **Who is on shift.** `services/roster.ts` decides from the standing shift (the membership's `shift_id`) and the day's `roster_entries` (leave, a swapped or an extra shift). `loadActor` uses it, so leave takes away access for that shift and an extra shift gives it.
+* **Attendance.** One row per person, roster day and shift: the check-in selfie (a file with purpose `attendance`, readable by `workforce.manage` and its owner), the phone's position and its distance from the site (`tenants.site_lat`, `site_lng`, `site_radius_m`), minutes late and the check-out.
+* **Patrols.** `checkpoints` carry a random token (in the QR label's link, `/p/<token>`) and optionally an NFC tag's serial number; `routines.checkpoint_ids` lists a round's checkpoints in order. `patrol_scans` records each scan; when every checkpoint of a round has been scanned today, the scan route records the round's `routine_checks` row as done, so the planned-check scorecard counts it.
+* **Handovers.** `shift_handovers`: one per shift, day and team (security, housekeeping, technical, general), written by the person on the shift, acknowledged by someone of the same team on the next shift, signed off by `workforce.manage`.
+* New permissions: `gate.operate` (guards, supervisors, site and facility managers), `gate.view` (helpdesk, committee, auditor) and `workforce.manage` (supervisors, site and facility managers).
+
 ## Data model (Phase 1)
 
 ```

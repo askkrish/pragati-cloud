@@ -8,6 +8,7 @@ import { CATEGORY } from './labels.ts';
 import { Quotations, seesProcurement } from './Procurement.tsx';
 import { Delivery, Permit, PERMIT_KINDS } from './Delivery.tsx';
 import { isNetworkError, queueCheck, useOffline } from '../offline.ts';
+import { TimeStrip, timeWords } from './Homes.tsx';
 export { CATEGORY };
 
 export const isStaff = (me: Me) => ['operations.view', 'operations.update', 'operations.manage'].some(p => can(me, p));
@@ -217,7 +218,14 @@ export function WorkOrderView({ id }: { id: string }) {
   if (error) return <ErrorNote error={error} />;
   const staffView = isStaff(me);
   const back = staffView ? { to: '/work/orders', label: 'Work orders' } : { to: '/requests', label: 'My requests' };
-  const doMove = (to: string, note = '') => act.run(async () => { await api.post(`/api/work/${id}/status`, { to, note }); setMove(null); reload(); });
+  const doMove = (to: string, note = '', photo?: File | null) => act.run(async () => {
+    // The photo is the proof: added to the trail just before the job is marked done.
+    if (photo) {
+      const up = await api.upload('/api/files?purpose=work_photo', photo);
+      await api.post(`/api/work/${id}/updates`, { body: 'Photo of the finished work', fileId: up.id });
+    }
+    await api.post(`/api/work/${id}/status`, { to, note }); setMove(null); reload();
+  });
   return <>
     <PageHead title={w.title} crumbs={[back, { label: w.ref }]}>
       <span>{['urgent', 'high'].includes(w.priority) && <span className={`tag pri-${w.priority}`}>{PRIORITY[w.priority]}</span>} <span className={`tag w-${w.status}`}>{w.statusLabel}</span></span>
@@ -233,6 +241,7 @@ export function WorkOrderView({ id }: { id: string }) {
       {w.approval && <div><dt>Approval</dt><dd><Link to={`/approvals/${w.approval.id}`}>{w.approval.ref}</Link>, {w.approval.status}</dd></div>}
       {w.routineRef && <div><dt>From routine</dt><dd><Link to={`/work/routines/${w.routineId}`}>{w.routineRef}</Link>, {shortDate(w.occurrenceOn)}</dd></div>}
     </dl>
+    <JobPath w={w} />
     {w.details && <p style={{ maxWidth: '68ch', whiteSpace: 'pre-wrap' }}>{w.details}</p>}
     {(w.actions.moves.length > 0 || w.actions.edit || w.actions.requestApproval) && <div className="actions">
       {w.actions.moves.map((m: any, i: number) => <button key={m.to} className={i === 0 ? 'primary' : ''} disabled={act.busy}
@@ -259,21 +268,43 @@ export function WorkOrderView({ id }: { id: string }) {
       {w.actions.note && <NoteForm id={id} staff={w.actions.staffNote} onDone={reload} />}
     </section>
     <Sheet open={!!move} onClose={() => setMove(null)} title={move?.label ?? ''}>
-      <MoveForm move={move} busy={act.busy} error={act.error} onSave={(note: string) => doMove(move.to, note)} />
+      <MoveForm move={move} busy={act.busy} error={act.error} onSave={(note: string, photo?: File | null) => doMove(move.to, note, photo)} />
     </Sheet>
     {edit && <EditWork w={w} onClose={() => setEdit(false)} onDone={() => { setEdit(false); reload(); }} />}
   </>;
 }
 
-function MoveForm({ move, busy, error, onSave }: { move: any; busy: boolean; error: string | null; onSave: (n: string) => void }) {
+// One path for every job: raised, assigned, done with proof, checked and closed, with both clocks.
+const STEPS = [['Raised', 'createdAt'], ['Assigned', 'respondedAt'], ['Work started', 'startedAt'], ['Done', 'completedAt'], ['Checked and closed', 'closedAt']] as const;
+function JobPath({ w }: { w: any }) {
+  if (w.status === 'cancelled') return null;
+  const at = (k: string) => w[k] ? new Date(w[k]).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
+  const current = STEPS.findIndex(([, k]) => !w[k]);
+  return <section className="job-path" aria-label="Where this job is">
+    <ol className="path">{STEPS.map(([label, k], i) => <li key={k} className={w[k] ? 'done' : i === current ? 'now' : ''}>
+      <span className="dot" aria-hidden="true">{w[k] ? '✓' : i + 1}</span><span className="step-label">{label}</span>{at(k) && <span className="step-at">{at(k)}</span>}</li>)}</ol>
+    {w.clocks && <div className="clocks">
+      {[['Response', w.clocks.response, 'response time'], ['Fix', w.clocks.fix, 'fix time']].map(([label, c, words]: any) => <div key={label} className="clock">
+        <div className="clock-top"><span>{label} <span className="quiet small">target {c.totalMinutes >= 120 ? `${Math.round(c.totalMinutes / 60)} h` : `${c.totalMinutes} min`}</span></span>
+          <b className={`t-${c.state}`}>{timeWords(c)}</b></div>
+        <TimeStrip clock={c} label={words} />
+      </div>)}
+    </div>}
+  </section>;
+}
+
+function MoveForm({ move, busy, error, onSave }: { move: any; busy: boolean; error: string | null; onSave: (n: string, photo?: File | null) => void }) {
   const [note, setNote] = useState('');
+  const [photo, setPhoto] = useState<File | null>(null);
   if (!move) return null;
   const label = move.to === 'done' ? 'What was done' : move.to === 'on_hold' ? 'What it is waiting for' : move.needsNote ? 'Reason' : 'Note (optional)';
   return <>
+    {move.to === 'done' && <label className="button proof-button">{photo ? `Photo ready: ${photo.name}` : 'Take a photo of the finished work'}
+      <input type="file" accept="image/*" capture="environment" hidden onChange={e => setPhoto(e.target.files?.[0] ?? null)} /></label>}
     <label className="field">{label}<textarea value={note} onChange={e => setNote(e.target.value)} /></label>
     <VoiceButton onText={x => setNote(n => appendSpoken(n, x))} />
     <ErrorNote error={error} />
-    <button className="primary" disabled={busy || (move.needsNote && !note.trim())} onClick={() => onSave(note)}>{move.label}</button>
+    <button className="primary" disabled={busy || (move.needsNote && !note.trim())} onClick={() => onSave(note, photo)}>{move.label}</button>
   </>;
 }
 

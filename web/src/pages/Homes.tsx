@@ -8,6 +8,8 @@ import { t, tf } from '../i18n.ts';
 import { can, type Home, useApp } from '../main.tsx';
 import { Icon, Link, Loading, useApi } from '../ui.tsx';
 import { MoneyHome } from './Money.tsx';
+import { GateHome, VisitorsCard } from './Gate.tsx';
+import { Attendance, DutyCard, HandoversToSignOff, Patrols } from './Workforce.tsx';
 
 export const HOME_LABEL: Record<Home, string> = {
   gate: 'Gate', rounds: 'My rounds', jobs: 'My jobs', team: 'My team', inbox: 'Inbox', site: 'Site today', decisions: 'Decisions',
@@ -18,7 +20,8 @@ export type Clock = { dueAt: string; totalMinutes: number; minutesLeft: number; 
 export type NowItem = { type: 'job' | 'check' | 'approval'; id: string; ref: string | null; title: string; place: string | null; who: string | null;
   status: string; priority?: string; kind?: string; category?: string; clock: Clock | null; response?: Clock | null; to: string; needs?: any };
 type Now = { home: Home; today: string; minute: string; site: string; operator: { name: string; contractRef: string; client: string } | null;
-  duty: any; items: NowItem[]; counts?: Record<string, number>; scorecard?: Scorecard; staff?: Staff[]; steps?: Record<string, number> };
+  duty: any; items: NowItem[]; counts?: Record<string, number>; scorecard?: Scorecard; staff?: Staff[]; steps?: Record<string, number>;
+  myDuty?: any; gate?: any; patrols?: any[]; roster?: { people: any[] }; handovers?: any[]; visitors?: any };
 type Scorecard = { days: number; sla: { planned_compliance_target_pct: number }; responsePct: number | null; fixPct: number | null; jobsMeasured: number;
   plannedPct: number | null; plannedDue: number; plannedMissed: number; openJobs: number; lateJobs: number; atRiskJobs: number; raised: number;
   pendingApprovals: number; contractStaff: number };
@@ -136,32 +139,9 @@ function roleLine(me: ReturnType<typeof useApp>['me']) {
   return me.roles.map(r => [r.name, r.scope, r.shift ? `${r.shift} shift` : null].filter(Boolean).join(', ')).join('; ');
 }
 
-function GateHome() {
-  const { me } = useApp();
-  const { data, loading } = useNow();
-  if (loading && !data) return <Loading />;
-  const n = data!;
-  const patrols = byTime(n.items.filter(i => i.type === 'check'));
-  const reports = n.items.filter(i => i.type === 'job');
-  return <>
-    <Band title={`${t('Gate')}, ${n.site}`} sub={`${me.person.name} · ${roleLine(me)}`}>
-      <Link to="/work/orders/new" className="band-button">{Icon.report}<span>{t('Report an incident')}</span></Link>
-      <Link to="/work" className="band-button light">{Icon.patrol}<span>{t('Patrol rounds')} {n.counts?.patrolsDone ?? 0}/{n.counts?.patrols ?? 0}</span></Link>
-    </Band>
-    <Group title={t('Patrol rounds today')} link={{ to: '/work', label: t('Record a round') }} empty="No patrol rounds are set for you today.">
-      {patrols.map(p => <CheckRow key={p.id} item={p} />)}
-    </Group>
-    <Group title={t('Your reports')} empty="Nothing you reported is open.">{reports.map(j => <JobCard key={j.id} item={j} />)}</Group>
-    <section className="soon panel pad">
-      <h2>{t('Visitors and deliveries')}</h2>
-      <p className="quiet">Expected visitors, one-tap entry approved by the home or office, and staff passes arrive with the gate module in the next phase.</p>
-    </section>
-  </>;
-}
-
 function RoundsHome() {
   const { me } = useApp();
-  const { data, loading } = useNow();
+  const { data, loading, reload } = useNow();
   if (loading && !data) return <Loading />;
   const n = data!;
   const rounds = byTime(n.items.filter(i => i.type === 'check'));
@@ -171,6 +151,7 @@ function RoundsHome() {
       <Link to="/work" className="band-button light">{Icon.rounds}<span>{tf('{done} of {all} done', { done, all })}</span></Link>
       <Link to="/work/orders/new" className="band-button">{Icon.report}<span>{t('Report a problem')}</span></Link>
     </Band>
+    <DutyCard duty={n.myDuty} onChange={reload} />
     <Group title={t('Today, in order')} link={{ to: '/work', label: t('Open the checklist') }} empty="No rounds are set for you today.">
       {rounds.map(p => <CheckRow key={p.id} item={p} />)}
     </Group>
@@ -180,7 +161,7 @@ function RoundsHome() {
 
 function JobsHome() {
   const { me } = useApp();
-  const { data, loading } = useNow();
+  const { data, loading, reload } = useNow();
   if (loading && !data) return <Loading />;
   const n = data!;
   return <>
@@ -188,6 +169,7 @@ function JobsHome() {
       <Link to="/work/assets" className="band-button light">{Icon.scan}<span>{t('Find an asset')}</span></Link>
       <Link to="/work/orders/new" className="band-button">{Icon.report}<span>{t('Report a problem')}</span></Link>
     </Band>
+    <DutyCard duty={n.myDuty} onChange={reload} />
     <div className="kpis">
       <Kpi label={t('Open jobs')} value={n.counts?.jobs ?? 0} note={n.counts?.late ? `${n.counts.late} past the fix time` : 'none late'} tone={n.counts?.late ? 'late' : undefined} />
       <Kpi label={t('Planned today')} value={<>{n.counts?.checksDone ?? 0}<small> {t('of')} {n.counts?.checks ?? 0}</small></>} to="/work" />
@@ -209,19 +191,19 @@ function StaffList({ staff }: { staff: Staff[] }) {
       <span><span className="title">{s.name}</span><br /><span className="meta">{s.role}{s.shift ? ` · ${s.shift}` : ''}</span></span>
       <span className={`pill ${s.onShift ? 'p-ok' : 'p-off'}`}>{s.onShift ? t('On shift') : t('Off shift')}</span>
     </div>)}</div> : <p className="empty-line">No operator staff are on this site's roster yet.</p>}
-    <p className="faint small">Attendance with selfie and location check-in comes with the workforce module.</p>
   </section>;
 }
 
 function TeamHome() {
   const { me } = useApp();
-  const { data, loading } = useNow();
+  const { data, loading, reload } = useNow();
   if (loading && !data) return <Loading />;
   const n = data!;
   const c = n.counts ?? {};
   return <>
     <Band title={t('My team today')} sub={`${me.person.name} · ${roleLine(me)} · ${n.site}`}>
       <Link to="/work/orders/new" className="band-button">{Icon.report}<span>{t('Raise a job')}</span></Link>
+      {can(me, 'workforce.manage') && <Link to="/team/roster" className="band-button light">{Icon.team}<span>{t('Roster')}</span></Link>}
     </Band>
     <div className="kpis">
       <Kpi label={t('Checks done today')} value={<>{c.checksDone ?? 0}<small> {t('of')} {c.checks ?? 0}</small></>} to="/work" />
@@ -229,14 +211,21 @@ function TeamHome() {
       <Kpi label={t('Jobs past their fix time')} value={c.late ?? 0} tone={c.late ? 'late' : 'ok'} to="/work/orders" />
       <Kpi label={t('Waiting to be assigned')} value={c.unassigned ?? 0} tone={c.unassigned ? 'risk' : undefined} to="/work/orders" />
     </div>
-    <Group title={t('Needs you now')} empty="Nothing is missed, late or unassigned.">{n.items.map(i => i.type === 'check' ? <CheckRow key={i.id} item={i} /> : <JobCard key={i.id} item={i} />)}</Group>
-    {n.staff && <StaffList staff={n.staff} />}
+    <DutyCard duty={n.myDuty} onChange={reload} />
+    <div className="split">
+      <Group title={t('Needs you now')} empty="Nothing is missed, late or unassigned.">{n.items.map(i => i.type === 'check' ? <CheckRow key={i.id} item={i} /> : <JobCard key={i.id} item={i} />)}</Group>
+      <div className="stack">
+        {n.roster ? <Attendance roster={n.roster} /> : n.staff && <StaffList staff={n.staff} />}
+        <HandoversToSignOff handovers={n.handovers ?? []} onChange={reload} />
+        <Patrols rounds={n.patrols ?? []} />
+      </div>
+    </div>
   </>;
 }
 
 function InboxHome() {
   const { me } = useApp();
-  const { data, loading } = useNow();
+  const { data, loading, reload } = useNow();
   if (loading && !data) return <Loading />;
   const n = data!;
   const c = n.counts ?? {};
@@ -245,6 +234,7 @@ function InboxHome() {
       <div><h1>{t('Inbox')}</h1><p className="quiet">{dayWords(n.today, n.minute)} · {firstName(me.person.name)}, {t('helpdesk')}</p></div>
       <Link to="/work/orders/new" className="button primary">{t('Log a request')}</Link>
     </div>
+    <DutyCard duty={n.myDuty} onChange={reload} />
     <div className="kpis">
       <Kpi label={t('Open requests')} value={c.open ?? 0} />
       <Kpi label={t('Waiting to be assigned')} value={c.unassigned ?? 0} tone={c.unassigned ? 'risk' : undefined} />
@@ -272,7 +262,7 @@ function ScoreKpis({ s }: { s: Scorecard }) {
 
 function SiteHome() {
   const { me } = useApp();
-  const { data, loading } = useNow();
+  const { data, loading, reload } = useNow();
   if (loading && !data) return <Loading />;
   const n = data!;
   const st = n.steps ?? {};
@@ -283,7 +273,16 @@ function SiteHome() {
         {n.operator ? ` · for ${n.operator.client}, contract ${n.operator.contractRef}` : ''}</p></div>
       <div className="actions"><Link to="/search" className="button">{t('Find')}</Link><Link to="/work/orders/new" className="button primary">{t('Raise a job')}</Link></div>
     </div>
+    <DutyCard duty={n.myDuty} onChange={reload} />
     {n.scorecard && <ScoreKpis s={n.scorecard} />}
+    {(n.gate || n.roster) && <div className="kpis">
+      {n.roster && <Kpi label={t('Staff in now')} value={n.roster.people.filter(p => ['present', 'late'].includes(p.state)).length}
+        note={`${n.roster.people.filter(p => p.state === 'missing').length} ${t('not checked in')} · ${n.roster.people.filter(p => p.state === 'leave').length} ${t('on leave')}`}
+        tone={n.roster.people.some(p => p.state === 'missing') ? 'risk' : undefined} />}
+      {n.gate && <Kpi label={t('Visitors inside')} value={n.gate.inside} note={`${n.gate.today?.entries ?? 0} ${t('entries today')} · ${n.gate.expected} ${t('expected')}`}
+        to={can(me, 'gate.view') || can(me, 'gate.operate') ? '/gate/log' : undefined} />}
+      {n.gate && n.gate.waiting > 0 && <Kpi label={t('Waiting at the gate')} value={n.gate.waiting} tone="risk" />}
+    </div>}
     <section className="group">
       <header><h2>{t('Jobs, by step')}</h2><Link to="/work/orders">{t('All jobs')}</Link></header>
       <div className="steps">
@@ -297,7 +296,7 @@ function SiteHome() {
       </Group>
       <div className="stack">
         {votes.length > 0 && <Group title={t('Waiting for your vote')}>{votes.map(v => <JobCard key={v.id} item={v} />)}</Group>}
-        {n.staff && <StaffList staff={n.staff} />}
+        {n.roster ? <Attendance roster={n.roster} /> : n.staff && <StaffList staff={n.staff} />}
       </div>
     </div>
   </>;
@@ -347,7 +346,7 @@ function MoneyHomeFor() {
 
 function ResidentHome({ premises = false }: { premises?: boolean }) {
   const { me } = useApp();
-  const { data, loading } = useNow();
+  const { data, loading, reload } = useNow();
   const dues = useApi<any>('/api/my/dues');
   const notices = useApi<any[]>('/api/notices?limit=3');
   if (loading && !data) return <Loading />;
@@ -363,6 +362,7 @@ function ResidentHome({ premises = false }: { premises?: boolean }) {
       <Link to="/requests" className="band-button">{Icon.report}<span>{t('Raise a request')}</span></Link>
       <Link to="/dues" className="band-button light">{Icon.money}<span>{due > 0 ? `${rupees(due)} ${t('due')}` : t('Nothing due')}</span></Link>
     </Band>
+    <VisitorsCard v={n.visitors} onChange={reload} premises={premises} />
     {n.items.filter(i => i.type === 'approval').length > 0 && <Group title={t('Waiting for your vote')}>
       {n.items.filter(i => i.type === 'approval').map(v => <JobCard key={v.id} item={v} />)}</Group>}
     <Group title={t('Your requests')} link={{ to: '/requests', label: t('All requests') }} empty="No open requests. Raise one when something needs fixing.">
@@ -373,8 +373,8 @@ function ResidentHome({ premises = false }: { premises?: boolean }) {
       {(notices.data ?? []).map(x => <Link key={x.id} to={`/notices/${x.id}`} className="row-card"><span className="job-title">{x.title}</span>
         <span className="job-meta">{new Date(x.publish_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span></Link>)}
     </Group>
-    {premises && <section className="soon panel pad"><h2>{t('Shared costs, permits and passes')}</h2>
-      <p className="quiet">Shared-cost (CAM) invoices, fit-out permits and employee passes for your premises arrive in the next phases.</p></section>}
+    {premises && <section className="soon panel pad"><h2>{t('Shared costs and permits')}</h2>
+      <p className="quiet">Shared-cost (CAM) invoices and fit-out permits for your premises arrive in the next phase.</p></section>}
   </>;
 }
 

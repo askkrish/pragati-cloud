@@ -10,6 +10,10 @@ export function MoreMenu() {
   const items = [
     (community.assistantOn || can(me, 'settings.manage')) && { to: '/ask', label: community.assistantName, meta: 'Ask questions about your community in plain words' },
     { to: '/account', label: 'Your account', meta: 'Your photo, language and home screen' },
+    (me.homes.length > 0 || me.premises.length > 0) && { to: '/visitors', label: t('Visitors'), meta: 'Answer the gate, invite guests and see who came' },
+    (can(me, 'gate.view') || can(me, 'gate.operate')) && { to: '/gate/log', label: t('Gate log'), meta: 'Every visitor and delivery, when they came and who allowed them' },
+    can(me, 'workforce.manage') && { to: '/team/roster', label: t('Roster'), meta: 'Shifts, leave and swaps for the site\'s staff' },
+    (can(me, 'operations.manage') || can(me, 'workforce.manage')) && { to: '/work/checkpoints', label: t('Patrol checkpoints'), meta: 'QR and NFC labels for patrol rounds' },
     { to: '/search', label: 'Search', meta: 'Find a request, a home, a person, a vendor or a reference' },
     { to: '/notices', label: t('Notices'), meta: 'From the association, for everyone or your block' },
     { to: '/records', label: 'Records library', meta: 'Bye-laws, minutes, accounts and other documents' },

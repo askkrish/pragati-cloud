@@ -19,6 +19,21 @@ The platform is being rebuilt to the blueprint of 4 December 2026 so that a faci
 | New look | Anek type for English, Tamil and Hindi; deep indigo for structure, one action colour, green, amber and red only for time. The operator's name on top, the site below, "runs on Pragati Cloud". Clean white by default; each person can choose soft sky, warm sand, mint or dark, and a larger text size, on their own device. |
 | Demo campus | Riverside Commons, Chennai (made up): three towers, a retail arcade and an office block, run by the made-up Demo Facility Services, with a person for every role and 30 days of jobs and checks. On the pilot's shared address, visitors pick a role to sign in as with one tap, and can switch to the other demo communities or the operator's portfolio. |
 
+## The rebuild, phase 2: jobs, gate and workforce (December 2026)
+
+A full day on the campus, from the guard's morning check-in to the supervisor's sign-off.
+
+| Area | What works |
+| --- | --- |
+| One job path | Every job shows where it is (raised, assigned, work started, done, checked and closed, each with its time) and, for requests and incidents, both clocks against the site's targets. Marking a job done asks for a photo of the finished work. |
+| The gate | The guard logs a visitor (guest, delivery, cab, service, daily help, vendor), chooses the home or office by its number and the question goes to that home's or office's app; the answer appears on the guard's screen. Homes and offices invite guests ahead with a 6-digit pass (one visit, or many for daily help); the guard lets them in with the code. The guard sees which home a visitor is for, never who lives there. Visitors' names and numbers are removed after 90 days. |
+| Check-in | Staff on shifts check in with a selfie; the phone's location is checked against the site (within 400 m on the campus), and minutes late are counted from the shift's start. Check-out at the end. Only the supervisor can open the selfies. |
+| Roster | The usual shift for each person, with leave, swapped and extra shifts by day. A day off takes away the site's access for that shift; an extra shift gives it. |
+| Patrols | Checkpoints with printed QR labels (and NFC tags where the client pays for them). The guard scans each one with the phone; when every checkpoint of a round is scanned, the round is recorded as done. |
+| Shift handovers | At the end of a shift, one handover per team: what the next shift needs to know and open issues. The next shift takes it over; the supervisor signs it off. |
+| Supervisor and site manager | Attendance against the roster (in, late, not checked in, on leave), handovers to sign off and patrol progress on "My team today"; staff in and visitors inside on "Site today". |
+| Demo day | The campus has 30 days of gate entries, check-ins, checkpoint scans and handovers, topped up every hour. Two deliveries are always waiting for a home's answer; last night's security handover waits for the day guard, Murugan, who is left to check in himself so the check-in can be shown. |
+
 ## What the original Phase 1 delivered
 
 | Area | What works |
@@ -144,7 +159,7 @@ npm run build && node --env-file=.env dist/server/main.js
 
 The app does not read `.env` by itself, so pass `--env-file=.env` (or export the values). Open http://riverside-commons.localhost:8080 (the demo campus: choose a role on the sign-in page), http://demo-fs.localhost:8080 (the operator's portfolio: 90000 50100), or the older samples http://maple-court.localhost:8080, http://riverside-greens.localhost:8080 and http://palm-meadows.localhost:8080 (administrators 90000 10001, 90000 20001 and 90000 30001). Demo communities show the sign-in code on screen. All sample data is invented.
 
-`npm test` runs 120 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
+`npm test` runs 128 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
 
 Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and [docs/HANDOVER.md](docs/HANDOVER.md).
 

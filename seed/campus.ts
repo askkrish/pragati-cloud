@@ -16,6 +16,7 @@ import { writeAudit } from '../server/src/services/audit.ts';
 import { importUnits } from '../server/src/services/import-units.ts';
 import { addDays, localNow, zonedInstant } from '../server/src/services/schedule.ts';
 import { topUpChecks } from './operations.ts';
+import { seedCampusDay } from './campus-day.ts';
 
 const TZ = 'Asia/Kolkata';
 export const CAMPUS = 'riverside-commons';
@@ -143,6 +144,8 @@ export async function seedCampus(pool: pg.Pool, platform: pg.Pool, baseDomain: s
     await refreshLiveJobs(tx);
     await topUpChecks(tx, null as any, {}, rand, localNow(TZ).day, { missed: 0.015, skipped: 0.03, blocked: 0.035, late: 0.02 });
   });
+  // The gate, attendance, patrol checkpoints and shift handovers, in their own transaction.
+  await withTenant(pool, tenant, async tx => { await tx.query(`set local statement_timeout = '300s'`); await seedCampusDay(tx); });
 }
 
 async function buildCampus(tx: Tx) {

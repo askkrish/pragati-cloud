@@ -69,7 +69,9 @@ Palm Meadows (the older sample, association-run):
 | +91 90000 30105 | Ravi Shankar | Staff |
 | +91 93000 00483 | Deepak Sharma | Owner |
 
-Demo data is refreshed every hour by the job `caj-pragati-pilot-demo`: new checks, and on the campus new job history and fresh open jobs.
+Demo data is refreshed every hour by the job `caj-pragati-pilot-demo`: new checks, and on the campus new job history, fresh open jobs, gate entries, check-ins, checkpoint scans and shift handovers.
+
+A day on the campus to show (Phase 2): sign in as Murugan, the day guard, and check in with a selfie; two deliveries are waiting at the gate for A-702 and O-301. Sign in as Lakshmi (A-702) or Kavitha (O-301) to let them in from the app, or invite a guest with a 6-digit pass; back as Murugan, let the visitor in and scan a checkpoint (the labels are under More, Patrol checkpoints, as Karthik). Murugan takes over last night's handover; Karthik, the day supervisor, sees attendance, patrol progress and the handovers to sign off on My team today, and changes the roster. Murugan is left unchecked-in each day so the check-in can be shown, which also makes him "not checked in" (and then late) on the supervisor's screen.
 
 ## Architecture
 
@@ -80,7 +82,7 @@ Browser ──HTTPS──▶ Web app (Container App ca-pragati-pilot-web, Node 2
                       └──▶ Anthropic API (Ask Pragathi and reading; off until the key is set)
 
 GitHub main ──▶ GitHub Actions deploy-pilot.yml:
-                tests → Terraform apply → image to registry → migrations job → switch app → demo data job → 27 live checks
+                tests → Terraform apply → image to registry → migrations job → switch app → demo data job → 41 live checks
 ```
 
 The pilot uses Azure free allowances. Before a community stores real data, move it to the production module `infra/azure/modules/pragati` (Front Door with firewall, standby database, Key Vault, private endpoints).

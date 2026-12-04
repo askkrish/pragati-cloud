@@ -91,7 +91,7 @@ export async function gateForMe(tx: Tx, actor: Actor) {
     from app.gate_passes p join app.units u on u.tenant_id = p.tenant_id and u.id = p.unit_id
     where p.unit_id = any ($1) and p.cancelled_at is null and p.valid_until > now() order by p.valid_from`, [units]);
   const recent = (await many(tx, `select ${ENTRY_COLS} from app.gate_entries e join app.units u on u.tenant_id = e.tenant_id and u.id = e.unit_id
-    where e.unit_id = any ($1) and e.requested_at > now() - interval '30 days' order by e.requested_at desc limit 30`, [units])).map(forResident);
+    where e.unit_id = any ($1) and e.requested_at > now() - interval '30 days' order by e.requested_at desc limit 120`, [units])).map(forResident);
   return { units, waiting, passes, recent };
 }
 

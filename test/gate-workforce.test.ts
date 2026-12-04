@@ -182,3 +182,15 @@ describe('the workforce', () => {
     assert.equal((await guard.post('/api/shift-handovers', { body: 'Changed my mind' })).status, 409, 'signed off');
   });
 });
+
+describe('one job path', () => {
+  test('a request carries its response and fix clocks and the times of each step', async () => {
+    const w = ok(await owner.post('/api/work', { kind: 'request', unitId: A.unitA.id, title: 'Kitchen tap leaking', category: 'plumbing' }));
+    const job = ok(await owner.get(`/api/work/${w.id}`));
+    assert.ok(job.clocks.response.totalMinutes > 0 && job.clocks.fix.totalMinutes > job.clocks.response.totalMinutes);
+    assert.equal(job.clocks.response.state, 'ok');
+    assert.equal(job.respondedAt, null);
+    assert.ok(job.createdAt);
+  });
+});
+

@@ -98,12 +98,25 @@ async function signInAs(place: string, number: string) {
 if (hasDemos && demos.json.places.some((p: any) => p.place === 'site:riverside-commons')) {
   for (const [label, number, home] of [['Site manager', '+919000050001', 'site'], ['Helpdesk', '+919000050002', 'inbox'],
     ['Committee', '+919000050201', 'decisions'], ['Office admin', '+919000050401', 'premises'], ['Owner', '+919000050301', 'my_home']] as const) {
+    let signedIn = false;
     await check(`Campus: ${label} opens their home`, async () => {
-      if (!await signInAs('site:riverside-commons', number)) return 'could not sign in';
+      if (!(signedIn = await signInAs('site:riverside-commons', number))) return 'could not sign in';
       const now = await call('GET', '/api/now');
-      await call('POST', '/api/auth/signout', {});
       return now.status === 200 && now.json.home === home ? true : `HTTP ${now.status}, home ${now.json?.home}`;
     });
+    // Phase 2, read only: the gate, attendance, patrols and handovers as the site manager sees them,
+    // and a home's visitors as its owner sees them.
+    if (signedIn && label === 'Site manager') {
+      await check('Campus: gate board', async () => { const r = await call('GET', '/api/gate'); return r.status === 200 && Array.isArray(r.json.expected) ? true : `HTTP ${r.status}`; });
+      await check('Campus: gate log', async () => list(await call('GET', '/api/gate/log?days=7')));
+      await check('Campus: attendance and roster', async () => { const r = await call('GET', '/api/workforce/today'); return r.status === 200 && r.json.roster.people.length ? true : `HTTP ${r.status}`; });
+      await check('Campus: patrol rounds with checkpoints', async () => list(await call('GET', '/api/patrols/today')));
+      await check('Campus: checkpoint labels', async () => list(await call('GET', '/api/checkpoints')));
+      await check('Campus: shift handovers', async () => { const r = await call('GET', '/api/shift-handovers'); return r.status === 200 && r.json.handovers.length ? true : `HTTP ${r.status}`; });
+    }
+    if (signedIn && label === 'Owner')
+      await check('Campus: a home\'s visitors', async () => { const r = await call('GET', '/api/gate/mine'); return r.status === 200 && r.json.units.length ? true : `HTTP ${r.status}`; });
+    if (signedIn) await call('POST', '/api/auth/signout', {});
   }
   await check('Campus: operator brand on top', async () => {
     await call('POST', '/api/public/demo', { place: 'site:riverside-commons' });

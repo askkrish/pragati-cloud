@@ -347,6 +347,10 @@ for (const [slug, n] of [['maple-court', 101], ['riverside-greens', 202], ['palm
   if (t) await withTenant(pool, t.id, tx => seedDelivery(tx, slug, storage));
 }
 
+// Visitors' names and numbers are kept for 90 days at the gate, in the demo as in real communities.
+const purged = (await platform.query(`select platform.purge_gate_details(90) as n`)).rows[0].n;
+if (Number(purged)) console.log(`Gate: details of ${purged} old visits removed.`);
+
 // On the pilot, the app's own Azure address opens the Riverside Commons campus until communities
 // have their own domains; visitors can switch to any other demo site or to the operator's portfolio.
 const demoHost = process.env.PRAGATI_DEMO_HOST?.toLowerCase();

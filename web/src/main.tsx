@@ -8,6 +8,8 @@ import { Icon, Initials, Link, Loading, usePath } from './ui.tsx';
 import { SignIn } from './pages/SignIn.tsx';
 import { Overview } from './pages/Home.tsx';
 import { HOME_LABEL, HomeFor } from './pages/Homes.tsx';
+import { Checkpoints, GateLog, PatrolPage, ScanLanding, VisitorsPage } from './pages/Gate.tsx';
+import { HandoverPage, RosterPage } from './pages/Workforce.tsx';
 import { OperatorApp } from './pages/Portfolio.tsx';
 import { PlaceView, UnitView } from './pages/Places.tsx';
 import { ApprovalList, ApprovalNew, ApprovalView } from './pages/Approvals.tsx';
@@ -98,12 +100,14 @@ function tabsFor(me: Me, community: Community): { tabs: Tab[]; phoneTabs: Tab[] 
   const report: Tab = { to: '/work/orders/new', label: t('Report'), icon: Icon.report, match: p => p === '/work/orders/new' };
   const notices: Tab = { to: '/notices', label: t('Notices'), icon: Icon.notice, match: starts('/notices') };
   const field: Partial<Record<Home, Tab[]>> = {
-    gate: [home, { to: '/work', label: t('Patrols'), icon: Icon.patrol, match: starts('/work') }, report, me_],
+    gate: [home, { to: '/patrol', label: t('Patrols'), icon: Icon.patrol, match: starts('/patrol', '/p', '/work') },
+      { to: '/gate/log', label: t('Gate log'), icon: Icon.gate, match: starts('/gate') }, report, me_],
     rounds: [home, report, notices, me_],
     jobs: [home, { to: '/work', label: t('Planned'), icon: Icon.planned, match: p => p === '/work' || p.startsWith('/work/routines') },
       { to: '/work/assets', label: t('Assets'), icon: Icon.asset, match: starts('/work/assets') }, me_],
     team: [home, { to: '/work/orders', label: t('Jobs'), icon: Icon.work, match: starts('/work/orders') },
-      { to: '/work', label: t('Checks'), icon: Icon.planned, match: p => p === '/work' || p.startsWith('/work/routines') }, me_],
+      { to: '/work', label: t('Checks'), icon: Icon.planned, match: p => p === '/work' || starts('/work/routines', '/work/checkpoints')(p) },
+      ...(can(me, 'workforce.manage') ? [{ to: '/team/roster', label: t('Roster'), icon: Icon.team, match: starts('/team') }] : []), me_],
     off_duty: [home, me_],
   };
   if (field[me.home]) return { tabs: field[me.home]!, phoneTabs: field[me.home]! };
@@ -191,6 +195,13 @@ function Frame() {
   else if (path === '/account') page = <Account />;
   else if ((r = m(/^\/go\/([A-Za-z]{2}-\d+)$/))) page = <GoToRef refText={r[1].toUpperCase()} />;
   else if (path === '/work/qr') page = <QrLabels />;
+  else if (path === '/work/checkpoints') page = <Checkpoints />;
+  else if (path === '/visitors') page = <VisitorsPage />;
+  else if (path === '/gate/log') page = <GateLog />;
+  else if (path === '/patrol') page = <PatrolPage />;
+  else if ((r = m(/^\/p\/([A-Za-z0-9_-]{16,40})$/))) page = <ScanLanding token={r[1]} />;
+  else if (path === '/handover') page = <HandoverPage />;
+  else if (path === '/team/roster') page = <RosterPage />;
   else if (path === '/work/register') page = <RegisterImport />;
   else if (path === '/more') page = <MoreMenu />;
   else if (path === '/settings') page = <SettingsPage />;

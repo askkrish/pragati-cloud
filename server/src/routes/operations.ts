@@ -179,6 +179,7 @@ export async function operationsRoutes(app: FastifyInstance, run: Runner, _svc: 
     return routines.map(r => {
       const mine = days.filter(d => d.routine_id === r.id && d.status !== 'upcoming' && d.status !== 'due');
       return { id: r.id, ref: r.ref, title: r.title, category: r.category, place: r.place, node_id: r.node_id, ancestor_ids: r.ancestor_ids, asset: r.asset, assignee: r.assignee,
+        checkpointIds: r.checkpoint_ids ?? [],
         backup: r.backup, schedule: scheduleSummary(versions.filter(v => v.routine_id === r.id), now.day),
         last30: { due: mine.length, done: mine.filter(d => d.status === 'done').length, missed: mine.filter(d => d.status === 'missed').length,
           late: mine.filter(d => d.late).length } };

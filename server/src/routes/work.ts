@@ -11,6 +11,7 @@ import { fail, forbidden, notFound } from '../errors.ts';
 import * as engine from '../services/approvals.ts';
 import { IN_SCOPE, manages, myHomes, nodeRef, personExists, PLACE, sees, seeScopes } from '../services/operations.ts';
 import { localNow } from '../services/schedule.ts';
+import { jobClocks, RESPONDED_AT, siteSla } from '../services/sla.ts';
 import { CATEGORIES } from './operations.ts';
 import { date, idParam, rupeesToPaise, text, uuid, z } from './z.ts';
 
@@ -121,7 +122,12 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
     const canPropose = staff && actor.can('approvals.propose', a.node);
     const permit = await permitState(tx, w, await today(tx));
     const contract = w.kind === 'project' ? await one(tx, `select ref, signed_on from app.contracts where work_order_id = $1`, [w.id]) : null;
+    // The two clocks of a request or incident: response and fix, against the site's targets.
+    const responded = (await one(tx, `select ${RESPONDED_AT()} as at from app.work_orders w where w.id = $1`, [w.id]))?.at ?? null;
+    const clocks = ['request', 'incident'].includes(w.kind) && w.status !== 'cancelled'
+      ? jobClocks(await siteSla(tx), { priority: w.priority, created_at: w.created_at, responded_at: responded, completed_at: w.completed_at, status: w.status }) : null;
     return {
+      clocks, respondedAt: responded,
       id: w.id, ref: w.ref, kind: w.kind, title: w.title, details: w.details, category: w.category, priority: w.priority, status: w.status,
       statusLabel: STATUS_WORDS[w.status], nodeId: w.node_id, place: w.place, unitId: w.unit_id, unit: w.unit,
       assetId: w.asset_id, asset: w.asset, routineId: w.routine_id, routineRef: w.routine_ref, occurrenceOn: w.occurrence_on,
