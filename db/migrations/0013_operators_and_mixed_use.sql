@@ -191,6 +191,7 @@ grant execute on function app.current_operator(), app.contract_live(text, date, 
   to pragati_app, pragati_platform;
 grant select on app.operators, app.operator_clients, app.service_contracts, app.contract_sites, app.operator_staff
   to pragati_app;
+grant select on app.operators to pragati_platform;
 
 -- ---------------------------------------------------------------------------------------------
 -- Backgrounds: a site run by its own association sets its own default
@@ -636,6 +637,24 @@ begin
   update app.service_contracts set status = p_status, ends_on = coalesce(p_ends, ends_on) where id = p_contract;
   perform set_config('app.operator_id', coalesce(v_prev, ''), true);
 end $$;
+
+-- The pilot's shared address shows one demo community until the visitor picks another; this moves it
+-- between demo communities only.
+create function platform.move_demo_domain(p_domain text, p_tenant uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not exists (select 1 from app.tenants t where t.id = p_tenant and t.is_demo) then
+    raise exception 'Only a demo community can take the shared demo address' using errcode = '22023';
+  end if;
+  if exists (select 1 from app.tenant_domains d join app.tenants t on t.id = d.tenant_id where d.domain = lower(p_domain) and not t.is_demo) then
+    raise exception 'That address belongs to a real community' using errcode = '22023';
+  end if;
+  insert into app.tenant_domains (domain, tenant_id, is_primary) values (lower(p_domain), p_tenant, false)
+  on conflict (domain) do update set tenant_id = excluded.tenant_id;
+end $$;
+revoke all on function platform.move_demo_domain(text, uuid) from public;
+grant execute on function platform.move_demo_domain(text, uuid) to pragati_platform;
 
 revoke all on function platform.create_operator(text, text, text, boolean), platform.add_operator_staff(uuid, text, text, text),
                        platform.add_client(uuid, text, text),

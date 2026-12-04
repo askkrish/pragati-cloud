@@ -48,7 +48,8 @@ export function SitePlan({ nodes, focusId }: { nodes: TreeNode[]; focusId: strin
 // Floors are many and numbered, so their plots show just the number; other places keep their name.
 const shortName = (s: string) => (/^floor\s+\S+$/i.test(s) ? s.replace(/^floor\s+/i, '') : s.length > 16 ? s.slice(0, 15) + '…' : s);
 
-export function Home() {
+// The community at a glance: its places, homes and shared facilities, with the panels people can arrange.
+export function Overview() {
   const { me, community } = useApp();
   const dash = useApi('/api/dashboard');
   const tree = useApi<{ nodes: TreeNode[] }>(can(me, 'property.view') ? '/api/property/tree' : null);

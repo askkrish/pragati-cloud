@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Runner, Services } from '../app.ts';
 import { many, withTenant } from '../db.ts';
 import { forbidden } from '../errors.ts';
-import { siteScorecard } from '../services/sla.ts';
+import { categoriesFor, siteScorecard } from '../services/sla.ts';
 
 export async function operatorRoutes(app: FastifyInstance, run: Runner, svc: Services) {
   app.get('/api/operator/me', async req => run.operator(req, async ({ operator, staff }) => ({
@@ -31,15 +31,19 @@ export async function operatorRoutes(app: FastifyInstance, run: Runner, svc: Ser
     const siteIds = [...new Set(live.flatMap(c => c.sites as string[]))];
     const sites = [];
     for (const id of siteIds) {
+      // Measured on the work its contracts there cover: all of it under a management contract.
+      const contracts = live.filter(c => (c.sites as string[]).includes(id));
+      const contract = contracts.find(c => c.services.includes('management')) ?? contracts[0];
+      const categories = categoriesFor(contracts.flatMap(c => c.services as string[]));
       const card = await withTenant(svc.pool, id, async tx => {
         const t = (await many(tx, `select t.brand_name, t.city, n.name as site from app.tenants t
           left join app.property_nodes n on n.tenant_id = t.id and n.parent_id is null`))[0];
-        return { id, name: t?.site ?? t?.brand_name, city: t?.city ?? null, ...(await siteScorecard(tx)) };
+        return { id, name: t?.site ?? t?.brand_name, city: t?.city ?? null, services: [...new Set(contracts.flatMap(c => c.services as string[]))],
+          ...(await siteScorecard(tx, 30, categories)) };
       });
-      const contract = live.find(c => (c.sites as string[]).includes(id))!;
       // Weakest first: the lower of the fix-time and planned-check scores; a site with nothing measured yet sorts last.
       const scores = [card.fixPct, card.plannedPct].filter((x): x is number => x !== null);
-      sites.push({ ...card, sla: undefined, client: contract.client, contractRef: contract.ref, score: scores.length ? Math.min(...scores) : null });
+      sites.push({ ...card, sla: undefined, categories: undefined, client: contract.client, contractRef: contract.ref, score: scores.length ? Math.min(...scores) : null });
     }
     sites.sort((a, b) => (a.score ?? 101) - (b.score ?? 101) || String(a.name).localeCompare(String(b.name)));
     const today = new Date().toISOString().slice(0, 10);

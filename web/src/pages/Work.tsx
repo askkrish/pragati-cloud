@@ -374,11 +374,12 @@ export function WorkOrderNew() {
 export function Requests() {
   const { me } = useApp();
   const { data, loading, reload } = useApi<any[]>('/api/work?view=raised');
-  const [f, setF] = useState({ unitId: me.homes[0]?.id ?? '', title: '', details: '', category: 'general', urgent: false, permitKind: '' });
+  const [f, setF] = useState({ unitId: me.homes[0]?.id ?? me.premises?.[0]?.id ?? '', title: '', details: '', category: 'general', urgent: false, permitKind: '' });
   const [file, setFile] = useState<File | null>(null);
   const [key, setKey] = useState(0);
   const { busy, error, run } = useAction();
-  const homes = me.homes.filter((h, i, a) => a.findIndex(x => x.id === h.id) === i);
+  // Homes, and the offices or shops of a company the person looks after.
+  const homes = [...me.homes, ...(me.premises ?? []).filter((p: any) => p.position === 'admin')].filter((h, i, a) => a.findIndex(x => x.id === h.id) === i);
   return <>
     <PageHead title="My requests" />
     {homes.length > 0 ? <form className="form panel pad" style={{ maxWidth: 680 }} onSubmit={e => { e.preventDefault(); run(async () => {

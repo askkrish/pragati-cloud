@@ -1,9 +1,11 @@
-// The person's own account: photo, language and home screen.
+// The person's own account: photo, background, text size and language.
 import { useState } from 'react';
 import { api, phoneDisplay } from '../api.ts';
 import { setLang, t, useLang } from '../i18n.ts';
-import { useApp } from '../main.tsx';
-import { ErrorNote, Initials, Link, PageHead, useAction } from '../ui.tsx';
+import { signOut, useApp } from '../main.tsx';
+import { BACKGROUNDS, setBackground, setTextSize, useTheme } from '../theme.ts';
+import { ErrorNote, Initials, PageHead, useAction } from '../ui.tsx';
+import { TimeStrip } from './Homes.tsx';
 
 // Photos are made small and square on the phone before upload; this also drops the camera's
 // location and other details stored inside the original picture.
@@ -49,15 +51,41 @@ export function Account() {
       </dl>
       <p className="quiet small">To change your name or number, ask your association office.</p>
     </section>
+    <Appearance />
     <section className="panel pad">
       <h2>Language</h2>
-      <div className="actions">{community.languages.map(l => <button key={l} className={l === lang ? 'primary' : ''} onClick={() => setLang(l)}>
+      <div className="choice-row">{community.languages.map(l => <button key={l} aria-pressed={l === lang} onClick={() => setLang(l)}>
         {{ en: 'English', ta: 'தமிழ்', hi: 'हिंदी' }[l] ?? l}</button>)}</div>
       <p className="quiet small">Voice entry listens in the language chosen here.</p>
     </section>
-    <section className="panel pad">
-      <h2>Home screen</h2>
-      <p>Choose the order of the panels on your home screen, and hide the ones you do not need. <Link to="/">Go to Home</Link> and choose "Arrange this screen" at the bottom.</p>
-    </section>
+    <div className="actions"><button onClick={() => signOut()}>{t('Sign out')}</button></div>
   </>;
+}
+
+// Background and text size apply on this phone or computer only. Until a person chooses, the site's
+// default applies: clean white unless the operator or the association set another.
+function Appearance() {
+  const { bg, size, chosen, siteDefault } = useTheme();
+  return <section className="panel pad">
+    <h2>Background</h2>
+    <p className="quiet small">Applies on this device only. The site's default is {BACKGROUNDS.find(b => b.key === siteDefault)?.name.toLowerCase()}.</p>
+    <div className="bg-picker" role="group" aria-label="Background">
+      {BACKGROUNDS.map(b => <button key={b.key} aria-pressed={bg === b.key} onClick={() => setBackground(b.key === siteDefault ? null : b.key)}>
+        <span className="swatch" style={{ background: b.swatch }} />{b.name}</button>)}
+    </div>
+    {chosen && <p><button className="quiet-btn" onClick={() => setBackground(null)}>Use the site's default</button></p>}
+    <div className="preview" aria-label="How it looks">
+      <div className="job-card"><span className="job-body"><span className="job-top"><span className="job-title">No power in the kitchen</span>
+        <span className="job-left t-ok">3 h 32 m left</span></span><span className="job-meta">WO-2318 · Arun · Urgent</span></span>
+        <TimeStrip clock={{ dueAt: '', totalMinutes: 240, minutesLeft: 212, usedPct: 12, state: 'ok' }} /></div>
+      <div className="job-card"><span className="job-body"><span className="job-top"><span className="job-title">Corridor lights out</span>
+        <span className="job-left t-risk">18 min left</span></span><span className="job-meta">WO-2321 · Tower B, floor 9</span></span>
+        <TimeStrip clock={{ dueAt: '', totalMinutes: 240, minutesLeft: 18, usedPct: 92, state: 'risk' }} /></div>
+    </div>
+    <h2 style={{ marginTop: 18 }}>Text size</h2>
+    <div className="choice-row">
+      <button aria-pressed={size === 'standard'} onClick={() => setTextSize('standard')}>Standard</button>
+      <button aria-pressed={size === 'large'} onClick={() => setTextSize('large')} style={{ fontSize: '1.15rem' }}>Large</button>
+    </div>
+  </section>;
 }

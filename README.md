@@ -4,7 +4,22 @@ A community management platform for apartment associations, gated communities an
 
 This is a new codebase. JAOA Pragati keeps running unchanged; this repository carries over what worked there (see [docs/learnings-from-jaoa.md](docs/learnings-from-jaoa.md)) and rebuilds the foundations for many communities of any shape.
 
-## What Phase 1 delivers
+## The rebuild, phase 1: foundation and new look (December 2026)
+
+The platform is being rebuilt to the blueprint of 4 December 2026 so that a facility management company (an operator, such as JLL) and an owners' association can run the same mixed-use campus on it. Phase 1 changes the structure and the look; the engine underneath (separation per site, double-entry books, approvals, audit, Tamil, offline checks, reading documents) stays.
+
+| Area | What works |
+| --- | --- |
+| Operators, contracts and clients | An operator runs sites for its clients under service contracts: operator → client → contract → the sites it covers. Operator data is fenced by `app.operator_id` the way site data is fenced by `app.tenant_id`. A site sees only the contracts that cover it. |
+| Access by contract and shift | An operator's people on a site hold their roles under the contract: the day it stops being live, their access to the site ends. A role can be limited to a shift (with a grace period); off shift, the person sees only an "off duty" screen with their next shift. |
+| Homes, shops and offices | Each unit type says what the space is for. Companies occupy offices and shops; their admin opens to "My premises" and raises requests for them. |
+| A home per role | Guard (Gate), housekeeping (My rounds, in Tamil), technician (My jobs), supervisor (My team today), helpdesk (Inbox), site manager (Site today), committee (Decisions and health), treasurer (Money), owner or tenant (My home), office or shop admin (My premises). Each leads with what needs that person now, most urgent first. |
+| Two SLA clocks on every job | Response (raised to assigned) and fix (raised to done), with targets from the live contract. The time strip under each job turns amber with a quarter of the time left, red when past it. |
+| Site scorecard and portfolio | Requests fixed and answered within time, planned checks on time, open and late jobs, read straight off the jobs. The operator's office signs in at its own address and sees every site under a live contract, weakest first, measured only on the services it was hired for, with renewals. |
+| New look | Anek type for English, Tamil and Hindi; deep indigo for structure, one action colour, green, amber and red only for time. The operator's name on top, the site below, "runs on Pragati Cloud". Clean white by default; each person can choose soft sky, warm sand, mint or dark, and a larger text size, on their own device. |
+| Demo campus | Riverside Commons, Chennai (made up): three towers, a retail arcade and an office block, run by the made-up Demo Facility Services, with a person for every role and 30 days of jobs and checks. On the pilot's shared address, visitors pick a role to sign in as with one tap, and can switch to the other demo communities or the operator's portfolio. |
+
+## What the original Phase 1 delivered
 
 | Area | What works |
 | --- | --- |
@@ -123,13 +138,13 @@ Needs Node 22 and PostgreSQL 16.
 npm install
 npm run db:setup -- postgres://<admin>@localhost:5432/postgres pragati_dev   # roles, database, migrations
 cp .env.example .env                                                         # then paste the printed DATABASE_URL_* lines
-node --env-file=.env --import tsx seed/samples.ts                            # three sample communities
+node --env-file=.env --import tsx seed/samples.ts                            # the sample communities and the demo campus
 npm run build && node --env-file=.env dist/server/main.js
 ```
 
-The app does not read `.env` by itself, so pass `--env-file=.env` (or export the values). Open http://maple-court.localhost:8080, http://riverside-greens.localhost:8080 or http://palm-meadows.localhost:8080. Sign in as an administrator with 90000 10001, 90000 20001 or 90000 30001; with `PRAGATI_DEV_SHOW_OTP=1` the code is shown on screen. All sample data is invented.
+The app does not read `.env` by itself, so pass `--env-file=.env` (or export the values). Open http://riverside-commons.localhost:8080 (the demo campus: choose a role on the sign-in page), http://demo-fs.localhost:8080 (the operator's portfolio: 90000 50100), or the older samples http://maple-court.localhost:8080, http://riverside-greens.localhost:8080 and http://palm-meadows.localhost:8080 (administrators 90000 10001, 90000 20001 and 90000 30001). Demo communities show the sign-in code on screen. All sample data is invented.
 
-`npm test` runs 106 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
+`npm test` runs 120 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
 
 Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and [docs/HANDOVER.md](docs/HANDOVER.md).
 
@@ -138,10 +153,10 @@ Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and 
 ```
 db/migrations/      SQL schema, row-level security, sign-in and platform functions
 server/src/         API (Fastify, TypeScript)
-  services/         approval engine, CSV import, files, audit, storage
-  routes/           one file per area
-web/src/            phone-first web app (React)
-seed/               synthetic sample communities
+  services/         approval engine, ledger, SLA clocks and scorecards (sla.ts), CSV import, files, audit, storage
+  routes/           one file per area; now.ts (each role's home), operator.ts (portfolio), site.ts (shifts, companies)
+web/src/            phone-first web app (React); pages/Homes.tsx (role homes), pages/Portfolio.tsx, theme.ts (backgrounds)
+seed/               synthetic sample communities; campus.ts (Riverside Commons and Demo Facility Services)
 scripts/            database set-up, onboarding command
 infra/azure/        Terraform module and the three installation types
 test/               isolation, sign-in, permission, approval and property tests

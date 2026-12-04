@@ -141,7 +141,10 @@ export async function seedOperations(tx: Tx, slug: string, seedNo: number) {
 
 // Fills in checks for every scheduled day without one, from the routine's start up to now: most done
 // within the window, some late, a few skipped or blocked with a reason, and the rest missed.
-async function topUpChecks(tx: Tx, _plan: Plan, _people: Record<string, string>, rand: () => number, today: string) {
+// rates: how often a check is missed, skipped or blocked (cumulative) and done late. A well-run site
+// (the operator's campus) uses lower ones than the association-run demos.
+export async function topUpChecks(tx: Tx, _plan: Plan, _people: Record<string, string>, rand: () => number, today: string,
+  rates = { missed: 0.06, skipped: 0.09, blocked: 0.105, late: 0.08 }) {
   const now = localNow(TZ);
   const routines = await many(tx, `select r.*, (select max(occurrence_on) from app.routine_checks c where c.routine_id = r.id) as last_check,
       (select min(occurrence_on) from app.routine_checks c where c.routine_id = r.id) as first_check
@@ -164,11 +167,11 @@ async function topUpChecks(tx: Tx, _plan: Plan, _people: Record<string, string>,
         if (!s.start_time || s.start_time > now.minute || rand() < 0.5) continue;
       }
       const roll = rand();
-      if (roll < 0.06) continue;   // missed
-      const status = roll < 0.09 ? 'skipped' : roll < 0.105 ? 'blocked' : 'done';
+      if (roll < rates.missed) continue;   // missed
+      const status = roll < rates.skipped ? 'skipped' : roll < rates.blocked ? 'blocked' : 'done';
       const start = s.start_time ?? '09:00', end = s.end_time ?? '18:00';
       const span = Math.max(5, (Number(end.slice(0, 2)) * 60 + Number(end.slice(3))) - (Number(start.slice(0, 2)) * 60 + Number(start.slice(3))));
-      const lateBy = rand() < 0.08 ? 20 + Math.floor(rand() * 90) : 0;
+      const lateBy = rand() < rates.late ? 20 + Math.floor(rand() * 90) : 0;
       let mins = Number(start.slice(0, 2)) * 60 + Number(start.slice(3)) + Math.floor(rand() * span * 0.8) + (lateBy ? span + lateBy : 0);
       mins = Math.min(mins, 23 * 60 + 58);
       const minute = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;

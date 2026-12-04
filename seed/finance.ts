@@ -38,6 +38,18 @@ const CONFIG: Record<string, Config> = {
     expenses: [{ payee: 'Staff payroll', account: '5000', amount: 240000 }, { payee: 'Electricity board', account: '5030', amount: 160000 },
       { payee: 'Security agency', account: '5010', amount: 120000 }],
   },
+  'riverside-commons': {
+    treasurer: 'Geetha Srinivasan', preparer: 'Deepa Raghavan', opening: 940000, corpus: 6200000, petty: 10000, payRate: 0.91,
+    plans: [
+      { name: 'Monthly maintenance: homes', freq: 'monthly', basis: 'area', area: 'super_sqft', rate: 3.5, scope: null, cats: ['apartment'], account: '4000' },
+      { name: 'Shared costs (CAM): shops and offices', freq: 'monthly', basis: 'unit_type', types: { Shop: 6500, Office: 16000 }, scope: null, cats: ['commercial'], account: '4000' },
+    ],
+    expenses: [
+      { payee: 'Demo Facility Services: facility management fee', account: '5020', amount: 380000, tds: 7600 },
+      { payee: 'Electricity board', account: '5030', amount: 220000 }, { payee: 'Water tanker supply', account: '5040', amount: 35000 },
+      { payee: 'Diesel supplier', account: '5070', amount: 25000 }, { payee: 'Lift maintenance contractor', account: '5060', amount: 22000, tds: 440 },
+    ],
+  },
   'maple-court': {
     treasurer: 'Padma Natarajan', preparer: 'Anbu Selvan', opening: 185000, corpus: 900000, petty: 5000, payRate: 0.94,
     plans: [{ name: 'Monthly maintenance', freq: 'monthly', basis: 'unit_type', types: { '2 BHK': 3200, '3 BHK': 4100 }, scope: null, cats: ['apartment'], account: '4000' }],

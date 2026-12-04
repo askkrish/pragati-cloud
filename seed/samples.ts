@@ -20,6 +20,7 @@ import { fixDemoTreasurer, seedFinance } from './finance.ts';
 import { seedNotices } from './notices.ts';
 import { seedDelivery } from './delivery.ts';
 import { createStorage } from '../server/src/services/storage.ts';
+import { CAMPUS, seedCampus } from './campus.ts';
 
 const appUrl = process.env.DATABASE_URL_APP ?? 'postgres://pragati_web:pragati-dev-only@localhost:5433/pragati_dev';
 const platformUrl = process.env.DATABASE_URL_PLATFORM ?? 'postgres://pragati_ops:pragati-dev-only@localhost:5433/pragati_dev';
@@ -330,11 +331,13 @@ async function palmMeadows() {
 await mapleCourt();
 await riversideGreens();
 await palmMeadows();
+// The mixed-use campus run by an operator, and the operator's contracts with the other demo communities.
+await seedCampus(pool, platform, baseDomain);
 
 // Operations for the demo communities: added once, then topped up with checks on every run so the
 // demo always shows recent days.
 const storage = createStorage();
-for (const [slug, n] of [['maple-court', 101], ['riverside-greens', 202], ['palm-meadows', 303]] as const) {
+for (const [slug, n] of [['maple-court', 101], ['riverside-greens', 202], ['palm-meadows', 303], [CAMPUS, 404]] as const) {
   const t = (await platform.query(`select id from app.tenants where slug = $1 and is_demo`, [slug])).rows[0];
   if (t) await withTenant(pool, t.id, async tx => { await seedOperations(tx, slug, n); await seedProcurement(tx, slug); });
   // The books are loaded in their own transaction, with more time: a township's year is many thousand entries.
@@ -344,13 +347,13 @@ for (const [slug, n] of [['maple-court', 101], ['riverside-greens', 202], ['palm
   if (t) await withTenant(pool, t.id, tx => seedDelivery(tx, slug, storage));
 }
 
-// On the pilot, the app's own Azure address shows Palm Meadows until communities have their own domains.
+// On the pilot, the app's own Azure address opens the Riverside Commons campus until communities
+// have their own domains; visitors can switch to any other demo site or to the operator's portfolio.
 const demoHost = process.env.PRAGATI_DEMO_HOST?.toLowerCase();
 if (demoHost) {
-  const t = (await platform.query(`select id from app.tenants where slug = 'palm-meadows'`)).rows[0];
-  const taken = (await platform.query(`select 1 from app.tenant_domains where domain = $1`, [demoHost])).rowCount;
-  if (t && !taken) await platform.query(`select platform.add_domain($1, $2, false)`, [t.id, demoHost]);
-  console.log(`${demoHost} shows Palm Meadows Pragati.`);
+  const t = (await platform.query(`select id from app.tenants where slug = $1`, [CAMPUS])).rows[0];
+  if (t) await platform.query(`select platform.move_demo_domain($1, $2)`, [demoHost, t.id]);
+  console.log(`${demoHost} shows Riverside Commons.`);
 }
 console.log((await platform.query('select platform_name, locations, units, people, active_members, pending_approvals from platform.tenant_usage()')).rows);
 await pool.end();

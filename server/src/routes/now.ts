@@ -18,9 +18,12 @@ export type NowItem = { type: 'job' | 'check' | 'approval'; id: string; ref: str
 
 const OPEN = ['new', 'open', 'in_progress', 'on_hold'];
 const STATE_ORDER: Record<string, number> = { late: 0, risk: 1, ok: 2, missed: 3, met: 4 };
+// A job nobody has taken yet runs against its response clock; everything else against its own clock.
+const running = (i: NowItem) => (i.type === 'job' && !i.who && i.response ? i.response : i.clock);
 const urgency = (a: NowItem, b: NowItem) => {
-  const sa = a.clock ? STATE_ORDER[a.clock.state] : 5, sb = b.clock ? STATE_ORDER[b.clock.state] : 5;
-  return sa - sb || (a.clock?.minutesLeft ?? 1e9) - (b.clock?.minutesLeft ?? 1e9) || a.title.localeCompare(b.title);
+  const ca = running(a), cb = running(b);
+  const sa = ca ? STATE_ORDER[ca.state] : 5, sb = cb ? STATE_ORDER[cb.state] : 5;
+  return sa - sb || (ca?.minutesLeft ?? 1e9) - (cb?.minutesLeft ?? 1e9) || a.title.localeCompare(b.title);
 };
 
 type JobFilter = { assignedTo?: string; raisedBy?: string; scopes?: string[] | null; kinds?: string[]; unassignedOnly?: boolean; includeDone?: boolean };

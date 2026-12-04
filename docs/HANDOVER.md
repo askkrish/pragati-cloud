@@ -21,7 +21,7 @@ JAOA Pragati, the system Jains Ansruta Owners Association uses today, is a separ
 | What came from JAOA | [docs/learnings-from-jaoa.md](learnings-from-jaoa.md) |
 | Azure notes | [infra/azure/README.md](../infra/azure/README.md) |
 | Deploys | https://github.com/askkrish/pragati-cloud/actions/workflows/deploy-pilot.yml |
-| Live pilot | https://ca-pragati-pilot-web.gentlehill-90531a97.southindia.azurecontainerapps.io (Palm Meadows demo) |
+| Live pilot | https://ca-pragati-pilot-web.gentlehill-90531a97.southindia.azurecontainerapps.io (Riverside Commons demo campus; the sign-in page switches demos) |
 | Azure | Resource group `rg-pragati-pilot` (South India); Terraform state in `rg-pragati-tfstate` |
 | JAOA Pragati (reference only, private) | https://github.com/askkrish/jaoa-pragati |
 
@@ -42,6 +42,24 @@ Deploys need no personal Azure sign-in: GitHub Actions uses the deployment ident
 
 ### Demo sign-ins (invented people; the code shows on screen)
 
+The pilot's address opens the Riverside Commons campus (run by Demo Facility Services). Its sign-in page lists a person for each role to sign in as with one tap; the same page switches to the other demo communities or the operator's portfolio. Shift workers (guards, housekeeping, technicians, supervisors) have a day and a night person; only the one on shift is listed.
+
+| Mobile | Person | Role on the campus |
+| --- | --- | --- |
+| +91 90000 50001 | Deepa Raghavan | Site manager (Site today) |
+| +91 90000 50002 | Nisha Fernandes | Helpdesk (Inbox) |
+| +91 90000 50003 / 50004 | Karthik Selvaraj / Joseph Dass | Supervisor, day / night |
+| +91 90000 50005 / 50006 | Arun Kumar / Bala Subramani | Technician, day / night |
+| +91 90000 50011 / 50012 | Murugan Sekar / Selvam Rajan | Security guard, day / night |
+| +91 90000 50021 / 50022 | Meena Kannan / Valli Perumal | Housekeeping, day / night (Tamil) |
+| +91 90000 50201 | Vasudevan Iyer | Association president (Decisions) |
+| +91 90000 50202 | Geetha Srinivasan | Treasurer (Money) |
+| +91 90000 50301 | Lakshmi Narayanan | Owner of A-702 (My home) |
+| +91 90000 50401 | Kavitha Iyer | Office admin, Brightline Analytics (My premises) |
+| +91 90000 50100 | Priya Venkatesh | Portfolio head at Demo Facility Services |
+
+Palm Meadows (the older sample, association-run):
+
 | Mobile | Person | Role |
 | --- | --- | --- |
 | +91 90000 30001 | Vasanthi Murthy | Secretary: administrator and office bearer |
@@ -51,7 +69,7 @@ Deploys need no personal Azure sign-in: GitHub Actions uses the deployment ident
 | +91 90000 30105 | Ravi Shankar | Staff |
 | +91 93000 00483 | Deepak Sharma | Owner |
 
-Demo data is refreshed three times a day by the job `caj-pragati-pilot-demo`.
+Demo data is refreshed every hour by the job `caj-pragati-pilot-demo`: new checks, and on the campus new job history and fresh open jobs.
 
 ## Architecture
 

@@ -48,20 +48,44 @@ const ta: Record<string, string> = {
   'No entries in this period.': 'இந்தக் காலத்தில் பதிவுகள் இல்லை.',
   Security: 'பாதுகாப்பு', Housekeeping: 'தூய்மைப் பணி', Garden: 'தோட்டம்', Electrical: 'மின்சாரம்', Plumbing: 'குழாய்', Lifts: 'மின்தூக்கிகள்',
   Water: 'நீர்', 'Fire safety': 'தீ பாதுகாப்பு', Pool: 'நீச்சல் குளம்', Waste: 'கழிவு', General: 'பொது',
+  // Role homes and the new menu (draft, for native review)
+  Me: 'நான்', Report: 'புகார்', Patrols: 'ரோந்து', Planned: 'திட்டமிட்டவை', Assets: 'கருவிகள்', Jobs: 'பணிகள்', Checks: 'சோதனைகள்',
+  Gate: 'வாயில்', 'My rounds': 'என் சுற்றுகள்', 'My jobs': 'என் பணிகள்', 'My team': 'என் குழு', 'My team today': 'இன்று என் குழு', Inbox: 'உள்பெட்டி',
+  'Site today': 'இன்றைய தளம்', 'My home': 'என் வீடு', 'My premises': 'என் வளாகம்', Buying: 'கொள்முதல்', Reports: 'அறிக்கைகள்',
+  'Report a problem': 'சிக்கலைத் தெரிவி', 'Report an incident': 'சம்பவத்தைத் தெரிவி', 'Today, in order': 'இன்று, வரிசைப்படி',
+  'Open the checklist': 'சரிபார்ப்புப் பட்டியலைத் திற', 'Problems you reported': 'நீங்கள் தெரிவித்த சிக்கல்கள்', done: 'முடிந்தது',
+  'Patrol rounds': 'ரோந்துச் சுற்றுகள்', 'Patrol rounds today': 'இன்றைய ரோந்துச் சுற்றுகள்', 'Record a round': 'சுற்றைப் பதிவு செய்',
+  'Your reports': 'உங்கள் புகார்கள்', 'Visitors and deliveries': 'வருகையாளர்களும் விநியோகங்களும்', 'Raise a request': 'கோரிக்கை எழுப்பு',
+  'Your requests': 'உங்கள் கோரிக்கைகள்', 'All requests': 'அனைத்துக் கோரிக்கைகள்', 'Recently fixed': 'சமீபத்தில் சரிசெய்யப்பட்டவை',
+  'All notices': 'அனைத்து அறிவிப்புகள்', 'Nothing due': 'நிலுவை இல்லை', 'You are off duty': 'நீங்கள் பணியில் இல்லை',
+  'On shift now': 'இப்போது பணியில்', 'On shift': 'பணியில்', 'Off shift': 'பணியில் இல்லை', 'on the roster': 'பட்டியலில்',
+  'Open jobs': 'நிலுவைப் பணிகள்', 'Find an asset': 'கருவியைத் தேடு', 'All checks': 'அனைத்துச் சோதனைகள்',
+  '{done} of {all} done': '{all} இல் {done} முடிந்தது', 'Later today': 'இன்று பின்னர்', 'Due now': 'இப்போது செய்ய வேண்டியது',
+  'Any time today': 'இன்று எப்போது வேண்டுமானாலும்', photo: 'புகைப்படம்', You: 'நீங்கள்', 'Nothing you reported is open.': 'நீங்கள் தெரிவித்தவற்றில் எதுவும் நிலுவையில் இல்லை.',
+  'No rounds are set for you today.': 'இன்று உங்களுக்குச் சுற்றுகள் இல்லை.',
 };
 const dict: Record<string, Record<string, string>> = { ta };
 
 let lang = (() => { try { return localStorage.getItem('pragati.lang') ?? 'en'; } catch { return 'en'; } })();
 const listeners = new Set<() => void>();
 
-export function setLang(l: string) {
+// persist: false applies a person's own language for this visit without making it this device's choice,
+// so the next person to sign in on a shared phone gets theirs.
+export function setLang(l: string, persist = true) {
   lang = l;
-  try { localStorage.setItem('pragati.lang', l); } catch { /* private mode */ }
+  if (persist) try { localStorage.setItem('pragati.lang', l); } catch { /* private mode */ }
   document.documentElement.lang = l;
   listeners.forEach(f => f());
 }
+// Whether this device has a language chosen; until it does, the person's own language (as the site
+// office recorded it) is used.
+export const langChosen = () => { try { return localStorage.getItem('pragati.lang') !== null; } catch { return false; } };
 export function useLang() {
   return useSyncExternalStore(f => { listeners.add(f); return () => listeners.delete(f); }, () => lang);
 }
 export function t(s: string) { return dict[lang]?.[s] ?? s; }
+// A whole phrase with values in it, so word order can differ between languages: tf('{done} of {all} done', { done: 2, all: 4 }).
+export function tf(s: string, vars: Record<string, string | number>) {
+  return t(s).replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''));
+}
 export const LANG_NAMES: Record<string, string> = { en: 'English', ta: 'தமிழ்', hi: 'हिन्दी', te: 'తెలుగు', kn: 'ಕನ್ನಡ', ml: 'മലയാളം' };

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.ts';
 import type { Runner, Services } from '../app.ts';
 import { clearTenantCache, DEMO_COOKIE, requestHost } from '../app.ts';
+import { onShift } from '../actor.ts';
 import type { Tx } from '../db.ts';
 import { many, one } from '../db.ts';
 import { fail, forbidden } from '../errors.ts';
@@ -76,6 +77,38 @@ export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Se
       actionColor: site.operator?.action_color ?? null, defaultBackground: site.operator?.default_background ?? site.defaultBackground };
   });
 
+  // Demo sites and operators only (made-up people): one person for each role, to sign in as with one tap.
+  // A guard or other shift worker who is on shift now is preferred.
+  app.get('/api/public/demo-people', async (req, reply) => {
+    if (req.operator) {
+      if (!req.operator.is_demo) return reply.code(404).send({ error: 'Not found.', code: 'not_found' });
+      return run.openOperator(req, tx => many(tx, `select full_name as name, phone_e164 as phone,
+          case role when 'portfolio_head' then 'Portfolio head' when 'operator_admin' then 'Operator admin' else 'Back office' end as role
+        from app.operator_staff where status = 'active' order by role, full_name limit 6`));
+    }
+    if (!req.tenant!.is_demo) return reply.code(404).send({ error: 'Not found.', code: 'not_found' });
+    const rows = await run.open(req, tx => many(tx, `select p.full_name as name, p.phone_e164 as phone, r.key, r.name as role, r.home,
+        to_char(s.starts_at, 'HH24:MI') as starts, to_char(s.ends_at, 'HH24:MI') as ends, s.grace_minutes,
+        extract(hour from now() at time zone t.timezone)::int * 60 + extract(minute from now() at time zone t.timezone)::int as local_min
+      from app.memberships m join app.people p on p.tenant_id = m.tenant_id and p.id = m.person_id and p.archived_at is null
+      join app.roles r on r.tenant_id = m.tenant_id and r.id = m.role_id and r.archived_at is null
+      join app.tenants t on t.id = m.tenant_id
+      left join app.shifts s on s.tenant_id = m.tenant_id and s.id = m.shift_id
+     where m.status = 'active' and p.phone_e164 is not null and r.key <> 'administrator'
+     order by p.full_name`));
+    const order = ['gate', 'rounds', 'jobs', 'team', 'inbox', 'site', 'decisions', 'money', 'premises', 'my_home', 'auto'];
+    // The people the demo script names (+91 90000 xxxxx) come before sample owners; each person once.
+    rows.sort((a, b) => Number(b.phone.startsWith('+9190000')) - Number(a.phone.startsWith('+9190000')) || a.phone.localeCompare(b.phone));
+    const best = new Map<string, any>(), used = new Set<string>();
+    for (const r of rows) {
+      const on = !r.starts || onShift(r.local_min, r.starts, r.ends, r.grace_minutes);
+      if (!on || used.has(r.phone) || best.has(r.key)) continue;
+      best.set(r.key, r); used.add(r.phone);
+    }
+    return [...best.values()].sort((a, b) => order.indexOf(a.home) - order.indexOf(b.home) || a.role.localeCompare(b.role))
+      .slice(0, 14).map(r => ({ name: r.name, role: r.role, phone: r.phone }));
+  });
+
   // On the pilot's shared address: the demo sites and operators a visitor can look at, and their choice.
   app.get('/api/public/demo', async (req, reply) => {
     if (!config.demoHost || !requestHostIsDemo(req)) return reply.code(404).send({ error: 'Not found.', code: 'not_found' });
@@ -139,8 +172,10 @@ export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Se
       left join app.approval_votes x on x.tenant_id = v.tenant_id and x.request_id = v.request_id and x.stage_no = v.stage_no and x.person_id = v.person_id
       where r.status = 'pending' and v.person_id = $1 and x.vote is null`, [actor.personId]);
     return {
-      person: { id: actor.personId, name: actor.name, phone: actor.phone,
-        photo: (await one(tx, `select photo_file_id from app.people where id = $1`, [actor.personId]))?.photo_file_id ?? null },
+      person: await (async () => {
+        const p = await one(tx, `select photo_file_id, language from app.people where id = $1`, [actor.personId]);
+        return { id: actor.personId, name: actor.name, phone: actor.phone, photo: p?.photo_file_id ?? null, language: p?.language ?? 'en' };
+      })(),
       roles: actor.grants.map(g => ({ key: g.roleKey, name: g.roleName, scope: g.scopeName, shift: g.shiftName ?? null })),
       permissions: actor.permissions(), homes, premises, committees: seats, waitingForMyVote: waiting?.n ?? 0,
       home: actor.home({ homes: homes.length > 0, premises: premises.length > 0 }), duty: actor.duty,

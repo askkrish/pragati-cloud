@@ -45,6 +45,16 @@ const NOTICES: Record<string, N[]> = {
     { title: 'Swimming pool closed for maintenance', category: 'maintenance', ageDays: 2, until: 10, body: 'The pool will be closed from Monday to Wednesday for filter maintenance.' },
     { title: 'Kaveri Block: parking repainting on Friday', category: 'general', place: 'Kaveri Block', ageDays: 1, body: 'Please move cars from the basement by 8 am on Friday.' },
   ],
+  'riverside-commons': [
+    { title: 'Annual general meeting on 21 December', category: 'meeting', audience: 'owners', ageDays: 6, pinned: true, until: 18,
+      body: 'The annual general meeting of Riverside Commons Owners Association will be held in the clubhouse on Sunday, 21 December at 10 am.\n\nAgenda: the audited accounts, the operator\'s annual service report, renewal of the facility management contract, and the lift A2 rope replacement.' },
+    { title: 'Water supply off in Tower B on Saturday, 6 to 10 am', category: 'maintenance', place: 'Tower B', ageDays: 1, until: 3,
+      body: 'The overhead tank of Tower B will be cleaned on Saturday. Please store water on Friday night. Supply resumes by 10 am.' },
+    { title: 'Fire drill on 12 December at 11 am', category: 'security', ageDays: 3, until: 9,
+      body: 'Demo Facility Services will run a fire drill for the towers, the retail arcade and the office block. Please follow the floor wardens to the assembly point near the main gate.' },
+    { title: 'Retail arcade opens at 8 am from Monday', category: 'general', ageDays: 9,
+      body: 'Shops in the retail arcade may open from 8 am. Deliveries to shops use the service lane behind the arcade until 10 am.' },
+  ],
   'maple-court': [
     { title: 'Generator test run every Saturday', category: 'maintenance', ageDays: 6, pinned: true, body: 'The generator is tested every Saturday between 11 am and noon. Lifts may stop briefly during the switch-over.' },
   ],

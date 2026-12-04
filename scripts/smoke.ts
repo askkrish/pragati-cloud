@@ -4,13 +4,21 @@
 const base = (process.argv[2] ?? '').replace(/\/$/, '');
 if (!base) throw new Error('Pass the app address.');
 const phone = process.env.SMOKE_PHONE ?? '+919000030001'; // the demo secretary
+// Cookies by name: the session, and on the shared demo address the demo the visitor chose.
+const jar = new Map<string, string>();
 let cookie = '';
+const syncCookie = () => { cookie = [...jar].filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join('; '); };
 
 async function call(method: string, path: string, body?: unknown) {
   const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-pragati': '1', ...(cookie ? { cookie } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body) });
-  const set = res.headers.get('set-cookie');
-  if (set) cookie = set.split(';')[0];
+  for (const set of res.headers.getSetCookie()) {
+    const [pair, ...attrs] = set.split(';');
+    const i = pair.indexOf('=');
+    const expired = attrs.some(a => /expires=thu, 01 jan 1970/i.test(a.trim()) || /max-age=0/i.test(a.trim()));
+    jar.set(pair.slice(0, i).trim(), expired ? '' : pair.slice(i + 1).trim());
+  }
+  syncCookie();
   const text = await res.text();
   let json: any = null;
   try { json = JSON.parse(text); } catch { /* not json */ }
@@ -23,6 +31,11 @@ async function check(name: string, fn: () => Promise<string | true>) {
   catch (e) { results.push([name, false, (e as Error).message]); }
 }
 
+// The shared demo address opens the Riverside Commons campus; the long-standing checks below run on
+// Palm Meadows, so choose it first. The campus and the operator's portfolio are checked at the end.
+const demos = await call('GET', '/api/public/demo');
+const hasDemos = demos.status === 200;
+if (hasDemos) await call('POST', '/api/public/demo', { place: 'site:palm-meadows' });
 const pub = await call('GET', '/api/public/community');
 if (!pub.json?.isDemo) { console.log('Not a demo community at this address; skipping the signed-in checks.'); process.exit(0); }
 const start = await call('POST', '/api/auth/otp/start', { phone });
@@ -68,8 +81,43 @@ await check('Home screen settings', async () => { const r = await call('GET', '/
 await check('Profile photo field', async () => { const r = await call('GET', '/api/me'); return r.status === 200 && 'photo' in r.json.person ? true : 'missing'; });
 await check('App manifest', async () => { const r = await call('GET', '/manifest.webmanifest'); return r.status === 200 && r.json?.name ? true : `HTTP ${r.status}`; });
 await check('Service worker', async () => { const r = await call('GET', '/sw.js'); return r.status === 200 && /pragati-shell/.test(r.text) ? true : `HTTP ${r.status}`; });
-await check('Signed out cannot read', async () => { const c = cookie; cookie = ''; const r = await call('GET', '/api/me'); cookie = c; return r.status === 401 ? true : `HTTP ${r.status}`; });
+await check('Signed out cannot read', async () => {
+  const c = cookie; cookie = [...jar].filter(([k, v]) => v && k !== 'pragati_session').map(([k, v]) => `${k}=${v}`).join('; ');
+  const r = await fetch(base + '/api/me', { headers: cookie ? { cookie } : {} }); cookie = c;
+  return r.status === 401 ? true : `HTTP ${r.status}`;
+});
 await call('POST', '/api/auth/signout', {}).catch(() => null);
+
+// Phase 1 of the rebuild: each role on the campus opens its own home, and the operator's portfolio.
+async function signInAs(place: string, number: string) {
+  await call('POST', '/api/public/demo', { place });
+  const s = await call('POST', '/api/auth/otp/start', { phone: number });
+  if (!s.json?.devCode) return false;
+  return (await call('POST', '/api/auth/otp/verify', { challengeId: s.json.challengeId, code: s.json.devCode })).status === 200;
+}
+if (hasDemos && demos.json.places.some((p: any) => p.place === 'site:riverside-commons')) {
+  for (const [label, number, home] of [['Site manager', '+919000050001', 'site'], ['Helpdesk', '+919000050002', 'inbox'],
+    ['Committee', '+919000050201', 'decisions'], ['Office admin', '+919000050401', 'premises'], ['Owner', '+919000050301', 'my_home']] as const) {
+    await check(`Campus: ${label} opens their home`, async () => {
+      if (!await signInAs('site:riverside-commons', number)) return 'could not sign in';
+      const now = await call('GET', '/api/now');
+      await call('POST', '/api/auth/signout', {});
+      return now.status === 200 && now.json.home === home ? true : `HTTP ${now.status}, home ${now.json?.home}`;
+    });
+  }
+  await check('Campus: operator brand on top', async () => {
+    await call('POST', '/api/public/demo', { place: 'site:riverside-commons' });
+    const r = await call('GET', '/api/public/community');
+    return r.json?.operatorName === 'Demo Facility Services' ? true : `operator ${r.json?.operatorName}`;
+  });
+  await check('Operator portfolio', async () => {
+    if (!await signInAs('op:demo-fs', '+919000050100')) return 'could not sign in';
+    const p = await call('GET', '/api/operator/portfolio');
+    await call('POST', '/api/auth/signout', {});
+    return p.status === 200 && p.json.sites.length >= 1 ? true : `HTTP ${p.status}`;
+  });
+  await call('POST', '/api/public/demo', { place: 'site:riverside-commons' });
+}
 
 for (const [name, pass, note] of results) console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}${note ? `: ${note}` : ''}`);
 const failed = results.filter(r => !r[1]).length;

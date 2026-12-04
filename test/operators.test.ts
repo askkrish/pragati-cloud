@@ -5,6 +5,7 @@ process.env.PRAGATI_DEMO_HOST = 'demo.test.local';
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { onShift } from '../server/src/actor.ts';
+import { categoriesFor } from '../server/src/services/sla.ts';
 import { buildCommunity, startHarness, type Harness } from './helpers.ts';
 
 let h: Harness;
@@ -204,6 +205,12 @@ describe('homes and mixed use', () => {
 });
 
 describe('the operator\'s portfolio', () => {
+  test('an operator is measured only on the services it was hired for', () => {
+    assert.equal(categoriesFor(['management', 'security']), null);
+    assert.deepEqual(categoriesFor(['security']), ['security']);
+    assert.deepEqual(categoriesFor(['security', 'housekeeping']), ['security', 'housekeeping', 'waste']);
+  });
+
   const OP = 'ops-x.test.local';
   test('office staff sign in at the operator\'s address and see only sites under a live contract', async () => {
     const op = h.client(OP);

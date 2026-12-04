@@ -321,6 +321,12 @@ resource "azurerm_container_app" "web" {
         name  = "PRAGATI_BASE_DOMAIN"
         value = var.base_domain
       }
+      # The app's own Azure address, where visitors can pick any demo site or the demo operator's
+      # portfolio. Built from the environment's domain (the app cannot refer to its own address).
+      env {
+        name  = "PRAGATI_DEMO_HOST"
+        value = "ca-${var.name}-web.${azurerm_container_app_environment.this.default_domain}"
+      }
       env {
         name  = "PRAGATI_TRUST_PROXY_HOPS"
         value = "1"
@@ -545,9 +551,10 @@ resource "azurerm_container_app_job" "seed" {
   depends_on = [time_sleep.roles]
 }
 
-# Keeps the demo communities' sample checklist current: three short runs a day add the checks a
-# real team would have recorded since the last run. Each run takes seconds on a quarter of a vCPU,
-# well inside the Container Apps free monthly allowance. Times are UTC (06:45, 13:45, 18:45 in India).
+# Keeps the demo communities current: a short run every hour adds the checks a real team would have
+# recorded since the last run, and on the Riverside Commons campus the day's job history and fresh
+# open jobs, so their clocks are always running. Each run takes seconds on a quarter of a vCPU, well
+# inside the Container Apps free monthly allowance.
 resource "azurerm_container_app_job" "demo_refresh" {
   name                         = "caj-${var.name}-demo"
   location                     = local.location
@@ -559,7 +566,7 @@ resource "azurerm_container_app_job" "demo_refresh" {
   tags                         = local.tags
 
   schedule_trigger_config {
-    cron_expression          = "15 1,8,13 * * *"
+    cron_expression          = "15 * * * *"
     parallelism              = 1
     replica_completion_count = 1
   }

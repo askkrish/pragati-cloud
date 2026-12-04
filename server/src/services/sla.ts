@@ -55,16 +55,29 @@ export function jobClocks(sla: Sla, w: { priority: string; created_at: Date | st
 
 const pct = (n: number, d: number) => d ? Math.round((n / d) * 1000) / 10 : null;
 
-// The site's scorecard over the last `days` days, read off the jobs and planned checks.
-export async function siteScorecard(tx: Tx, days = 30) {
+// The kinds of work each contracted service covers. An operator is measured only on the work it was
+// hired for: a security contract on security jobs and patrols, not on the plumbing.
+const SERVICE_CATEGORIES: Record<string, string[]> = {
+  security: ['security'], housekeeping: ['housekeeping', 'waste'], landscaping: ['garden'], pest_control: ['general'],
+  technical: ['electrical', 'plumbing', 'lifts', 'water', 'fire_safety', 'pool'],
+};
+// null = every kind of work (the operator manages the whole site, or the site runs itself).
+export function categoriesFor(services: string[] | null | undefined): string[] | null {
+  if (!services || services.includes('management') || services.includes('helpdesk')) return null;
+  return [...new Set(services.flatMap(s => SERVICE_CATEGORIES[s] ?? []))];
+}
+
+// The site's scorecard over the last `days` days, read off the jobs and planned checks, for the kinds
+// of work given (all of them when null).
+export async function siteScorecard(tx: Tx, days = 30, categories: string[] | null = null) {
   const sla = await siteSla(tx);
   const tz = (await one(tx, `select timezone from app.tenants`))!.timezone as string;
   const now = { tz, ...localNow(tz) };
   const since = addDays(now.day, -days);
   const jobs = await many(tx, `select w.id, w.kind, w.priority, w.status, w.created_at, w.completed_at, ${RESPONDED_AT()} as responded_at
       from app.work_orders w
-     where w.kind in ('request', 'incident') and w.status <> 'cancelled'
-       and (w.created_at >= $1::date or w.status not in ('done', 'closed'))`, [since]);
+     where w.kind in ('request', 'incident') and w.status <> 'cancelled' and ($2::text[] is null or w.category = any ($2))
+       and (w.created_at >= $1::date or w.status not in ('done', 'closed'))`, [since, categories]);
   let respDue = 0, respMet = 0, fixDue = 0, fixMet = 0, open = 0, late = 0, risk = 0, raised = 0;
   for (const j of jobs) {
     const c = jobClocks(sla, j);
@@ -81,14 +94,15 @@ export async function siteScorecard(tx: Tx, days = 30) {
       else if (c.fix.state === 'risk') risk++;
     }
   }
-  const routines = await many(tx, `select r.*, '' as place from app.routines r where r.archived_at is null`);
+  const routines = await many(tx, `select r.*, '' as place from app.routines r where r.archived_at is null
+    and ($1::text[] is null or r.category = any ($1))`, [categories]);
   const planned = (await routineDays(tx, routines, since, addDays(now.day, -1), now)).filter(d => d.status !== 'upcoming');
   const plannedOnTime = planned.filter(d => d.status === 'done' && !d.late).length;
   const approvals = await one(tx, `select count(*)::int as n from app.approval_requests where status = 'pending'`);
   const staff = await one(tx, `select count(distinct m.person_id)::int as n from app.memberships m
       where m.status = 'active' and m.contract_id is not null`);
   return {
-    days, sla,
+    days, sla, categories,
     responsePct: pct(respMet, respDue), fixPct: pct(fixMet, fixDue), jobsMeasured: fixDue,
     plannedPct: pct(plannedOnTime, planned.length), plannedDue: planned.length, plannedMissed: planned.filter(d => d.status === 'missed').length,
     openJobs: open, lateJobs: late, atRiskJobs: risk, raised,

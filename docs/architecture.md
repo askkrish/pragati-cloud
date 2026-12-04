@@ -32,6 +32,22 @@ Three independent layers, each tested:
 2. **References cannot cross.** Foreign keys include `tenant_id` (for example `(tenant_id, node_id) → property_nodes (tenant_id, id)`), so even a correct id from another community is rejected.
 3. **The application role is narrow.** The app connects as a member of `pragati_app`: it owns nothing, cannot bypass row-level security, cannot change a community's address or hosting tier, cannot delete the audit trail, and cannot read sign-in tables at all. Sign-in works through five small `SECURITY DEFINER` functions. Onboarding uses a separate `pragati_platform` role that can create communities and read counts but not records.
 
+## Operators above sites (the rebuild, December 2026)
+
+A facility management company (an operator) runs sites for its clients under service contracts. The operator layer has its own fence:
+
+```
+operators ─┬─ operator_clients ── service_contracts ── contract_sites ── tenants (sites)
+           └─ operator_staff (the operator's office: portfolio heads, back office)
+```
+
+* Operator tables carry `operator_id` and are limited by `app.operator_id`, set only for an operator's own signed-in office staff at the operator's address (`<slug>.<base domain>`, found by `resolve_operator`). `app.tenant_id` and `app.operator_id` are never set in the same transaction (`withTenant` clears one, `withOperator` the other).
+* A site sees the contracts that cover it, and the operator and client named on them; `contract_sites` is visible to the site and to the operator, nobody else.
+* The portfolio lists the operator's live contracts (operator-bound), then reads each covered site's scorecard in that site's own transaction (site-bound), as counts and percentages only. A site whose contract is not live is not opened.
+* The operator's people on a site are people of that site with memberships naming the contract (`memberships.contract_id`, a foreign key to `contract_sites`, so a site cannot name another site's contract) and optionally a shift (`memberships.shift_id`). `loadActor` drops roles whose contract is not live or whose shift is not on, in the site's own time zone.
+* Sessions belong either to a site or to an operator (`num_nonnulls(tenant_id, operator_id) = 1`), and work only at that address.
+* The pilot's single shared address (`PRAGATI_DEMO_HOST`) lets a visitor pick a demo site or demo operator; the choice is a cookie checked against `app.demo_places()`, so real communities are never reachable that way.
+
 ## Data model (Phase 1)
 
 ```
