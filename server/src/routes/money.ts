@@ -33,7 +33,10 @@ export async function moneyRoutes(app: FastifyInstance, run: Runner, _svc: Servi
             'gst', r.gst_paise, 'units', r.units) order by r.issue_on) from app.billing_runs r
           where r.plan_id = c.id and r.status <> 'cancelled' and r.issue_on between $1 and $2) as runs,
         (select max(r.issue_on)::text from app.billing_runs r where r.plan_id = c.id and r.status = 'posted' and r.issue_on < $1) as last_before
-      from app.charge_plans c where c.active and c.frequency <> 'once' order by c.name`, [start, end]);
+      from app.charge_plans c where c.frequency <> 'once'
+        and ((c.active and c.created_at::date <= $2) or exists (select 1 from app.billing_runs r where r.plan_id = c.id and r.status <> 'cancelled'
+          and r.issue_on between $1 and $2))
+      order by c.name`, [start, end]);
     const bills = plans.map(p => {
       const runs = (p.runs ?? []) as any[];
       const every = FREQ_MONTHS[p.frequency] ?? 1;

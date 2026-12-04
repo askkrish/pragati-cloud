@@ -21,6 +21,7 @@ import { seedNotices } from './notices.ts';
 import { seedDelivery } from './delivery.ts';
 import { createStorage } from '../server/src/services/storage.ts';
 import { CAMPUS, seedCampus } from './campus.ts';
+import { seedCampusMoney } from './campus-money.ts';
 
 const appUrl = process.env.DATABASE_URL_APP ?? 'postgres://pragati_web:pragati-dev-only@localhost:5433/pragati_dev';
 const platformUrl = process.env.DATABASE_URL_PLATFORM ?? 'postgres://pragati_ops:pragati-dev-only@localhost:5433/pragati_dev';
@@ -346,6 +347,9 @@ for (const [slug, n] of [['maple-court', 101], ['riverside-greens', 202], ['palm
   if (t) await withTenant(pool, t.id, tx => seedNotices(tx, slug, storage));
   if (t) await withTenant(pool, t.id, tx => seedDelivery(tx, slug, storage));
 }
+
+// The campus's month of money (bills, CAM, the operator's invoices) and its facility bookings, once its books are in.
+await seedCampusMoney(pool, platform);
 
 // Visitors' names and numbers are kept for 90 days at the gate, in the demo as in real communities.
 const purged = (await platform.query(`select platform.purge_gate_details(90) as n`)).rows[0].n;

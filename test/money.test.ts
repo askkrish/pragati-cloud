@@ -153,6 +153,10 @@ describe('the operator\'s invoice', () => {
     try {
       await c.query('begin'); await c.query(`select set_config('app.operator_id', $1, true)`, [o.id]);
       await assert.rejects(c.query(`update app.operator_invoices set dispute_note = 'all fine', paid_on = current_date where id = $1`, [invoiceId]), /site's part/);
+      await c.query('rollback'); await c.query('begin'); await c.query(`select set_config('app.operator_id', $1, true)`, [o.id]);
+      await assert.rejects(c.query(`insert into app.operator_invoices (tenant_id, contract_id, ref, month, issue_on, due_on, fee_paise, gst_pct, gst_paise, total_paise,
+          status, paid_on, prepared_by) select $1, $2, 'OPZ/X/9999', date_trunc('month', current_date + 40)::date, current_date, current_date, 100, 0, 0, 100, 'paid', current_date, s.id
+        from app.operator_staff s limit 1`, [A.id, contract]), /nothing decided by the site/);
     } finally { await c.query('rollback'); c.release(); }
   });
 

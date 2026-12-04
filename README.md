@@ -34,6 +34,21 @@ A full day on the campus, from the guard's morning check-in to the supervisor's 
 | Supervisor and site manager | Attendance against the roster (in, late, not checked in, on leave), handovers to sign off and patrol progress on "My team today"; staff in and visitors inside on "Site today". |
 | Demo day | The campus has 30 days of gate entries, check-ins, checkpoint scans and handovers, topped up every hour. Two deliveries are always waiting for a home's answer; last night's security handover waits for the day guard, Murugan, who is left to check in himself so the check-in can be shown. |
 
+## The rebuild, phase 3: money, buying and bookings (December 2026)
+
+A month closed: bills raised, collected, paid and reconciled.
+
+| Area | What works |
+| --- | --- |
+| Bills by occupier type | A billing plan charges homes, shops or offices (or both) and addresses each bill to the owner or to the company or tenant occupying the unit. Every posted bill has its own number and can be printed. |
+| CAM on actual costs | Shared costs (CAM) for shops and offices can be a share of what was actually spent: the period's costs on the chosen accounts, booked to the block the plan covers, plus a margin, split by area, with GST at 18%. The bill shows the area, the share and the costs it came from. |
+| The operator's invoice | The operator's office raises each site's monthly invoice: the fee, less a service credit worked out from the site's service levels the month before (requests fixed within time and planned checks on time, against the contract's target), plus GST. The site sees it only once issued. Only the treasurer accepts it, which raises a payment voucher (with TDS) through the approval rules, or disputes it with a reason. Paying the voucher marks the invoice paid for both sides. The database keeps each side to its own part. |
+| Bills to pay | The operator's invoices and vendors' bills in one list: with the committee, approved to pay, paid. |
+| Closing the month | Five steps on one screen: bills raised, money collected, bills paid, every bank account matched, then the books closed through the month's end. It shows what is left in each step before closing. |
+| Buying | Every purchase at its step, from asking for quotes to paid in full, with the contracts that run the site (the operator's monthly fee and the state of its latest invoice) and what each vendor has been paid this year. |
+| Bookings | The party hall, courts and the meeting room: hours, slots, longest booking, how far ahead, how often a home or office may book, a fee per booking or per hour, a refundable deposit, and whether the desk confirms first. Homes see when a facility is free, not who booked it. Fees and deposits go on the unit's dues through the ledger. They come back on a timely cancellation, the fee is kept on a late one, and the deposit comes back after the booking, less anything kept for damage, with the reason. Overlapping bookings are refused in the database. |
+| Demo month | On the campus, November is ready to close: bills raised, collected, the bank matched. December's bills are out, including CAM on November's costs for the office block and the arcade. Demo Facility Services' December invoice is paid at the campus and waiting at Palm Meadows; Maple Court's is ready for the operator's office to raise. There is a purchase at each step of Buying, four weeks of bookings, and a party hall request waiting for the desk. |
+
 ## What the original Phase 1 delivered
 
 | Area | What works |
@@ -159,7 +174,7 @@ npm run build && node --env-file=.env dist/server/main.js
 
 The app does not read `.env` by itself, so pass `--env-file=.env` (or export the values). Open http://riverside-commons.localhost:8080 (the demo campus: choose a role on the sign-in page), http://demo-fs.localhost:8080 (the operator's portfolio: 90000 50100), or the older samples http://maple-court.localhost:8080, http://riverside-greens.localhost:8080 and http://palm-meadows.localhost:8080 (administrators 90000 10001, 90000 20001 and 90000 30001). Demo communities show the sign-in code on screen. All sample data is invented.
 
-`npm test` runs 128 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
+`npm test` runs 140 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
 
 Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and [docs/HANDOVER.md](docs/HANDOVER.md).
 

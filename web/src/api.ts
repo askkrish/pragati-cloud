@@ -28,7 +28,7 @@ export const api = {
 export const rupees = (paise: string | number | null | undefined) => {
   if (paise === null || paise === undefined || paise === '') return '';
   const n = Number(paise) / 100;
-  return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: n % 1 ? 2 : 0 });
+  return '₹' + n.toLocaleString('en-IN', n % 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 });
 };
 export const shortDate = (d: string | null | undefined) =>
   d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';

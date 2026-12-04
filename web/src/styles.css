@@ -805,3 +805,4 @@ details.past > summary { cursor: pointer; color: var(--ink-2); padding: 6px 0; }
 .buy-steps li.has a { border-color: var(--action); color: var(--ink); }
 .buy-steps li a:hover { border-color: var(--action); }
 @media (max-width: 760px) { .buy-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.facility-card { justify-content: stretch; justify-items: start; align-content: start; }

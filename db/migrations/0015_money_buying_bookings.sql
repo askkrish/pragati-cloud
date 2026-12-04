@@ -221,6 +221,20 @@ end $$;
 create trigger operator_invoices_change before update on app.operator_invoices
   for each row execute function app.operator_invoice_change();
 
+-- A new invoice starts as a draft or issued, with nothing of the site's part filled in.
+create function app.operator_invoice_new() returns trigger
+language plpgsql
+as $$
+begin
+  if new.status not in ('draft', 'issued') or new.decided_by is not null or new.decided_at is not null or new.dispute_note is not null
+     or new.voucher_id is not null or new.paid_on is not null or new.paid_reference is not null or new.cancelled_at is not null then
+    raise exception 'A new invoice is a draft or issued, with nothing decided by the site.' using errcode = 'check_violation';
+  end if;
+  return new;
+end $$;
+create trigger operator_invoices_new before insert on app.operator_invoices
+  for each row execute function app.operator_invoice_new();
+
 alter table app.operator_invoices enable row level security;
 alter table app.operator_invoices force row level security;
 -- The operator sees its own invoices; a site sees those addressed to it once issued, never drafts.

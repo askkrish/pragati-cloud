@@ -57,6 +57,14 @@ operators ─┬─ operator_clients ── service_contracts ── contract_si
 * **Handovers.** `shift_handovers`: one per shift, day and team (security, housekeeping, technical, general), written by the person on the shift, acknowledged by someone of the same team on the next shift, signed off by `workforce.manage`.
 * New permissions: `gate.operate` (guards, supervisors, site and facility managers), `gate.view` (helpdesk, committee, auditor) and `workforce.manage` (supervisors, site and facility managers).
 
+## Money, buying and bookings (Phase 3)
+
+* **Bills by occupier type.** `charge_plans.space_uses` picks homes, shops or offices by their unit type; `bill_to` names the owner or the occupier (the organisation using the unit, or a tenant) on each bill. Posting a run numbers each bill (`billing_run_lines.bill_no`, `bill_to`). Receivables stay per unit, so an office's admin and a home's people see their own bills through `myHomes`.
+* **CAM on actual costs.** A plan with basis `share` pools the period's spending on its `cost_account_ids` booked to its place (the whole site also takes costs booked to no place), adds `markup_pct`, and splits the pool by the chosen area among the units it covers. GST (`gst_pct`) is credited to the `gst_output` account. `draftRun` and `postRun` in `routes/finance.ts` do this for the route and for the demo seed.
+* **Operator invoices.** `operator_invoices` carries both `operator_id` and `tenant_id`. The operator reads and writes its own; a site reads and updates only those addressed to it, once issued (never drafts). Triggers fix an issued invoice's amounts, start every invoice as a draft or issued, and let each side change only its own part (the operator issues and cancels; the site accepts, disputes and pays). Accepting raises a voucher through `createVoucher`, so the approval rules decide the payment; paying the voucher marks the invoice paid. The service credit comes from `periodScore` and `serviceCredit` in `services/sla.ts`. The operator's office writes its own trail to `operator_events`.
+* **Bookings.** `facilities` gain booking rules; `bookings` holds each booking. A trigger, holding a lock per facility, refuses overlapping live bookings. Fees and deposits are posted with source `booking` (receivables, bookings income, deposits held), reversed or returned through the ledger. New permission `bookings.manage` (helpdesk, site and facility managers).
+* **The month's close** (`routes/money.ts`) and **Buying** (`routes/buying.ts`) read existing tables only.
+
 ## Data model (Phase 1)
 
 ```

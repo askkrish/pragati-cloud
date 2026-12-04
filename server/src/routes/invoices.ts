@@ -49,14 +49,22 @@ async function workOut(run: Runner, svc: Services, req: any, contractId: string,
     ? await withTenant(svc.pool, siteId, tx => periodScore(tx, creditMonth, monthEnd(creditMonth), categoriesFor(c.services))) : null;
   const credit = measured ? serviceCredit(measured, { perPoint: Number(c.credit_per_point_pct), cap: Number(c.credit_cap_pct) }) : { points: 0, pctOfFee: 0 };
   const creditPaise = Math.round(fee * credit.pctOfFee / 100 / 100) * 100;
-  const gst = Math.round((fee - creditPaise) * Number(c.gst_pct) / 100);
-  const pct = (v: number | null) => v === null ? 'nothing to measure' : `${v.toLocaleString('en-IN')}%`;
-  const note = !measured ? 'No service credit: the contract had not started the month before.'
-    : credit.points === 0 ? `No service credit: ${monthWords(creditMonth)} met the ${measured.target}% target (requests fixed within time ${pct(measured.fixPct)}, planned checks on time ${pct(measured.plannedPct)}).`
-    : `Service credit for ${monthWords(creditMonth)}: requests fixed within time ${pct(measured.fixPct)} and planned checks on time ${pct(measured.plannedPct)} against ${measured.target}%, `
-      + `${credit.points} points short × ${Number(c.credit_per_point_pct)}% = ${credit.pctOfFee}% of the fee${credit.pctOfFee === Number(c.credit_cap_pct) ? ' (the cap)' : ''}.`;
+  // GST to the nearest rupee, as on the invoice.
+  const gst = Math.round((fee - creditPaise) * Number(c.gst_pct) / 100 / 100) * 100;
+  const note = creditNote(measured, credit, { perPoint: Number(c.credit_per_point_pct), cap: Number(c.credit_cap_pct) }, creditMonth);
   return { contract: c, fee, creditMonth: measured ? creditMonth : null, creditPaise, note, measured: measured ?? {}, gstPct: Number(c.gst_pct), gst,
     total: fee - creditPaise + gst };
+}
+
+// The service credit in words, as the invoice shows it.
+export function creditNote(measured: { target: number; fixPct: number | null; plannedPct: number | null } | null, credit: { points: number; pctOfFee: number },
+  terms: { perPoint: number; cap: number }, creditMonth: string) {
+  const pct = (v: number | null) => v === null ? 'nothing to measure' : `${v.toLocaleString('en-IN')}%`;
+  if (!measured) return 'No service credit: the contract had not started the month before.';
+  if (credit.points === 0) return `No service credit: ${monthWords(creditMonth)} met the ${measured.target}% target (requests fixed within time ${pct(measured.fixPct)}, `
+    + `planned checks on time ${pct(measured.plannedPct)}).`;
+  return `Service credit for ${monthWords(creditMonth)}: requests fixed within time ${pct(measured.fixPct)} and planned checks on time ${pct(measured.plannedPct)} `
+    + `against ${measured.target}%, ${credit.points} points short × ${terms.perPoint}% = ${credit.pctOfFee}% of the fee${credit.pctOfFee === terms.cap ? ' (the cap)' : ''}.`;
 }
 
 async function event(tx: Tx, staffId: string, action: string, id: string | null, summary: string) {

@@ -96,6 +96,100 @@ export async function createVoucher(tx: Tx, actor: Actor, audit: Ctx['audit'], b
 }
 
 
+// A draft run works out each unit's charge; nothing reaches the books until it is posted.
+export async function draftRun(tx: Tx, actor: Actor, audit: Ctx['audit'] | null,
+  b: { planId: string; periodLabel: string; issueOn: string; dueOn?: string; costFrom?: string; costTo?: string }) {
+  const p = await one(tx, `select c.*, n.parent_id is null as whole_site from app.charge_plans c join app.property_nodes n on n.tenant_id = c.tenant_id and n.id = c.scope_node_id where c.id = $1`, [b.planId]) ?? notFound('That billing plan');
+  if (!p.active) fail(400, 'This billing plan is switched off.', 'invalid');
+  if (await one(tx, `select 1 from app.billing_runs where plan_id = $1 and lower(period_label) = lower($2) and status <> 'cancelled'`, [p.id, b.periodLabel]))
+    fail(409, `${p.name} has already been billed for ${b.periodLabel}.`, 'duplicate');
+  const due = b.dueOn ?? new Date(Date.parse(b.issueOn) + p.due_days * 86_400_000).toISOString().slice(0, 10);
+  if (due < b.issueOn) fail(400, 'The due date must be on or after the issue date.', 'invalid');
+  const units = await many(tx, `select u.id, u.label, u.unit_type_id, t.name as type, t.category, u.${p.area_field ?? 'super_sqft'}::numeric as area
+    from app.units u join app.unit_types t on t.tenant_id = u.tenant_id and t.id = u.unit_type_id
+    join app.property_nodes n on n.tenant_id = u.tenant_id and n.id = u.node_id
+    where u.archived_at is null and (n.id = $1 or $1 = any (n.ancestor_ids))
+      and (case when $3::text[] is null then t.category = any ($2) else t.space_use = any ($3) end) order by u.label`, [p.scope_node_id, p.categories, p.space_uses]);
+  const lines: { unit_id: string; amount: number; basis: string }[] = [], skipped: { label: string; reason: string }[] = [];
+  const areaLabel: Record<string, string> = { carpet_sqft: 'carpet', builtup_sqft: 'built-up', super_sqft: 'super built-up', plot_sqft: 'plot', uds_sqft: 'UDS' };
+  // A share of actual costs (CAM): the period's spending on the chosen accounts, plus the margin, split by area.
+  let pool: number | null = null, costFrom: string | null = null, costTo: string | null = null;
+  if (p.basis === 'share') {
+    const issue = new Date(b.issueOn + 'T00:00:00Z');
+    costFrom = b.costFrom ?? new Date(Date.UTC(issue.getUTCFullYear(), issue.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
+    costTo = b.costTo ?? new Date(Date.UTC(issue.getUTCFullYear(), issue.getUTCMonth(), 0)).toISOString().slice(0, 10);
+    if (costTo < costFrom) fail(400, 'The cost period ends before it starts.', 'invalid');
+    // Costs booked to the plan's place: an office block's CAM shares what was booked to the office block. A plan for the
+    // whole site also takes costs booked to no place.
+    const spent = Number((await one(tx, `select coalesce(sum(l.debit_paise - l.credit_paise), 0)::bigint as v from app.journal_lines l
+      join app.journals j on j.tenant_id = l.tenant_id and j.id = l.journal_id
+      left join app.property_nodes n on n.tenant_id = l.tenant_id and n.id = l.node_id
+      where l.account_id = any ($1) and j.txn_date between $2 and $3
+        and ((l.node_id is null and $5) or n.id = $4 or $4 = any (n.ancestor_ids))`,
+      [p.cost_account_ids, costFrom, costTo, p.scope_node_id, p.whole_site]))!.v);
+    pool = Math.round(spent * (1 + Number(p.markup_pct) / 100));
+    if (pool <= 0) fail(400, 'Nothing was spent on these accounts in the cost period, so there is nothing to share.', 'invalid');
+  }
+  const shareArea = p.basis === 'share' ? units.reduce((s, u) => s + (Number(u.area) > 0 ? Number(u.area) : 0), 0) : 0;
+  for (const u of units) {
+    if (p.basis === 'area') {
+      if (!u.area || Number(u.area) <= 0) { skipped.push({ label: u.label, reason: `no ${areaLabel[p.area_field]} area recorded` }); continue; }
+      const amount = Math.round(Number(u.area) * Number(p.rate_paise) / 100) * 100;
+      lines.push({ unit_id: u.id, amount, basis: `${Number(u.area).toLocaleString('en-IN')} sq ft ${areaLabel[p.area_field]} × ${rupee(Number(p.rate_paise))}` });
+    } else if (p.basis === 'unit_type') {
+      const rate = p.unit_type_rates[u.unit_type_id];
+      if (!rate) { skipped.push({ label: u.label, reason: `no amount set for ${u.type}` }); continue; }
+      lines.push({ unit_id: u.id, amount: Number(rate), basis: `${u.type}` });
+    } else if (p.basis === 'share') {
+      if (!u.area || Number(u.area) <= 0) { skipped.push({ label: u.label, reason: `no ${areaLabel[p.area_field]} area recorded` }); continue; }
+      const share = Number(u.area) / shareArea;
+      lines.push({ unit_id: u.id, amount: Math.round(pool! * share / 100) * 100,
+        basis: `${Number(u.area).toLocaleString('en-IN')} of ${shareArea.toLocaleString('en-IN')} sq ft ${areaLabel[p.area_field]} (${(share * 100).toFixed(2)}%) of ${rupee(pool!)}` });
+    } else lines.push({ unit_id: u.id, amount: Number(p.rate_paise), basis: 'Same for every home' });
+  }
+  if (!lines.length) fail(400, 'No homes would be charged by this plan. Check its place, kinds of home and rates.', 'invalid');
+  // Whole rupees per bill; what rounding leaves over goes to the largest share, so the bills add up to the pool.
+  if (pool !== null) {
+    const diff = Math.round(pool / 100) * 100 - lines.reduce((s, l) => s + l.amount, 0);
+    if (diff) lines.reduce((a, l) => l.amount > a.amount ? l : a).amount += diff;
+  }
+  // GST on each bill, to the nearest rupee.
+  const gstOf = (amount: number) => Math.round(amount * Number(p.gst_pct) / 100 / 100) * 100;
+  const ref = (await one(tx, `select app.next_ref('billing_run', 'BR') as ref`))!.ref;
+  const total = lines.reduce((s, l) => s + l.amount, 0), gst = lines.reduce((s, l) => s + gstOf(l.amount), 0);
+  const r = await one(tx, `insert into app.billing_runs (ref, plan_id, period_label, issue_on, due_on, total_paise, units, skipped, created_by, cost_from, cost_to, pool_paise, gst_paise)
+    values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+    [ref, p.id, b.periodLabel, b.issueOn, due, total, lines.length, JSON.stringify(skipped), actor.personId, costFrom, costTo, pool, gst]);
+  await tx.query(`insert into app.billing_run_lines (run_id, unit_id, amount_paise, basis, gst_paise) select $1, x.u, x.a, x.b, x.g
+    from unnest($2::uuid[], $3::bigint[], $4::text[], $5::bigint[]) as x(u, a, b, g)`,
+    [r!.id, lines.map(l => l.unit_id), lines.map(l => l.amount), lines.map(l => l.basis), lines.map(l => gstOf(l.amount))]);
+  await audit?.('finance.run_drafted', 'billing_run', r!.id, `${ref}: ${p.name} for ${b.periodLabel}, ${lines.length} units, ${rupee(total)}${gst ? ` plus GST ${rupee(gst)}` : ''} (draft)`);
+  return { id: r!.id, ref, total, gst, pool, units: lines.length, skipped };
+}
+
+// Posting puts every bill in the books in one balanced entry and numbers each bill.
+export async function postRun(tx: Tx, actor: Actor, audit: Ctx['audit'] | null, runId: string) {
+  const r = await one(tx, `select r.*, c.name as plan, c.account_id, c.scope_node_id, c.bill_to from app.billing_runs r
+    join app.charge_plans c on c.tenant_id = r.tenant_id and c.id = r.plan_id where r.id = $1 for update of r`, [runId]) ?? notFound('That billing run');
+  if (r.status !== 'draft') fail(409, 'Only a draft run can be posted.', 'closed');
+  const lines = await many(tx, `select l.unit_id, l.amount_paise, l.gst_paise, l.basis, u.node_id, u.label from app.billing_run_lines l
+    join app.units u on u.tenant_id = l.tenant_id and u.id = l.unit_id where l.run_id = $1 order by u.label`, [r.id]);
+  const recv = await systemAccount(tx, 'receivables');
+  const total = lines.reduce((s, l) => s + Number(l.amount_paise), 0), gst = lines.reduce((s, l) => s + Number(l.gst_paise), 0);
+  const j = await post(tx, actor, { kind: 'charge', date: r.issue_on, dueOn: r.due_on, narration: `${r.plan}: ${r.period_label}`, source: 'billing',
+    lines: [...lines.map(l => ({ accountId: recv.id, debit: Number(l.amount_paise) + Number(l.gst_paise), unitId: l.unit_id, nodeId: l.node_id,
+        memo: Number(l.gst_paise) ? `${l.basis}; GST ${rupee(Number(l.gst_paise))}` : l.basis })),
+      { accountId: r.account_id, credit: total, nodeId: r.scope_node_id, memo: `${lines.length} units` },
+      ...(gst ? [{ accountId: (await systemAccount(tx, 'gst_output')).id, credit: gst, nodeId: r.scope_node_id, memo: 'GST on the bills' }] : [])] });
+  // Each bill gets its own number and the name it is addressed to: the owner, or the company or tenant occupying the unit.
+  for (const l of lines) await tx.query(`update app.billing_run_lines set bill_no = app.next_ref('bill', 'BL'), bill_to = $3 where run_id = $1 and unit_id = $2`,
+    [r.id, l.unit_id, await billTo(tx, l.unit_id, r.bill_to)]);
+  await tx.query(`update app.billing_runs set status = 'posted', journal_id = $2, posted_by = $3, posted_at = now(), total_paise = $4, gst_paise = $5 where id = $1`,
+    [r.id, j.id, actor.personId, total, gst]);
+  await audit?.('finance.run_posted', 'billing_run', r.id, `${r.ref} posted as ${j.ref}: ${lines.length} bills, ${rupee(total)}${gst ? ` plus GST ${rupee(gst)}` : ''}`);
+  return { journal: j, total, gst, units: lines.length };
+}
+
 export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Services) {
   // ================================================================ bills
   app.get('/api/my/bills', async req => run.auth(req, async ({ tx, actor }) => {
@@ -537,93 +631,15 @@ export async function financeRoutes(app: FastifyInstance, run: Runner, _svc: Ser
     return { ...r, lines, canPost: canKeepBooks(actor) && r.status === 'draft' };
   }));
 
-  // A draft run works out each home's charge; nothing reaches the books until it is posted.
   app.post('/api/finance/runs', async req => run.auth(req, async ({ tx, actor, audit }) => {
     if (!canKeepBooks(actor)) forbidden();
-    const b = z.object({ planId: uuid, periodLabel: text(40), issueOn: date, dueOn: date.optional(), costFrom: date.optional(), costTo: date.optional() }).parse(req.body);
-    const p = await one(tx, `select * from app.charge_plans where id = $1`, [b.planId]) ?? notFound('That billing plan');
-    if (!p.active) fail(400, 'This billing plan is switched off.', 'invalid');
-    if (await one(tx, `select 1 from app.billing_runs where plan_id = $1 and lower(period_label) = lower($2) and status <> 'cancelled'`, [p.id, b.periodLabel]))
-      fail(409, `${p.name} has already been billed for ${b.periodLabel}.`, 'duplicate');
-    const due = b.dueOn ?? new Date(Date.parse(b.issueOn) + p.due_days * 86_400_000).toISOString().slice(0, 10);
-    if (due < b.issueOn) fail(400, 'The due date must be on or after the issue date.', 'invalid');
-    const units = await many(tx, `select u.id, u.label, u.unit_type_id, t.name as type, t.category, u.${p.area_field ?? 'super_sqft'}::numeric as area
-      from app.units u join app.unit_types t on t.tenant_id = u.tenant_id and t.id = u.unit_type_id
-      join app.property_nodes n on n.tenant_id = u.tenant_id and n.id = u.node_id
-      where u.archived_at is null and (n.id = $1 or $1 = any (n.ancestor_ids))
-        and (case when $3::text[] is null then t.category = any ($2) else t.space_use = any ($3) end) order by u.label`, [p.scope_node_id, p.categories, p.space_uses]);
-    const lines: { unit_id: string; amount: number; basis: string }[] = [], skipped: { label: string; reason: string }[] = [];
-    const areaLabel: Record<string, string> = { carpet_sqft: 'carpet', builtup_sqft: 'built-up', super_sqft: 'super built-up', plot_sqft: 'plot', uds_sqft: 'UDS' };
-    // A share of actual costs (CAM): the period's spending on the chosen accounts, plus the margin, split by area.
-    let pool: number | null = null, costFrom: string | null = null, costTo: string | null = null;
-    if (p.basis === 'share') {
-      const issue = new Date(b.issueOn + 'T00:00:00Z');
-      costFrom = b.costFrom ?? new Date(Date.UTC(issue.getUTCFullYear(), issue.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
-      costTo = b.costTo ?? new Date(Date.UTC(issue.getUTCFullYear(), issue.getUTCMonth(), 0)).toISOString().slice(0, 10);
-      if (costTo < costFrom) fail(400, 'The cost period ends before it starts.', 'invalid');
-      const spent = Number((await one(tx, `select coalesce(sum(l.debit_paise - l.credit_paise), 0)::bigint as v from app.journal_lines l
-        join app.journals j on j.tenant_id = l.tenant_id and j.id = l.journal_id where l.account_id = any ($1) and j.txn_date between $2 and $3`,
-        [p.cost_account_ids, costFrom, costTo]))!.v);
-      pool = Math.round(spent * (1 + Number(p.markup_pct) / 100));
-      if (pool <= 0) fail(400, 'Nothing was spent on these accounts in the cost period, so there is nothing to share.', 'invalid');
-    }
-    const shareArea = p.basis === 'share' ? units.reduce((s, u) => s + (Number(u.area) > 0 ? Number(u.area) : 0), 0) : 0;
-    for (const u of units) {
-      if (p.basis === 'area') {
-        if (!u.area || Number(u.area) <= 0) { skipped.push({ label: u.label, reason: `no ${areaLabel[p.area_field]} area recorded` }); continue; }
-        const amount = Math.round(Number(u.area) * Number(p.rate_paise) / 100) * 100;
-        lines.push({ unit_id: u.id, amount, basis: `${Number(u.area).toLocaleString('en-IN')} sq ft ${areaLabel[p.area_field]} × ${rupee(Number(p.rate_paise))}` });
-      } else if (p.basis === 'unit_type') {
-        const rate = p.unit_type_rates[u.unit_type_id];
-        if (!rate) { skipped.push({ label: u.label, reason: `no amount set for ${u.type}` }); continue; }
-        lines.push({ unit_id: u.id, amount: Number(rate), basis: `${u.type}` });
-      } else if (p.basis === 'share') {
-        if (!u.area || Number(u.area) <= 0) { skipped.push({ label: u.label, reason: `no ${areaLabel[p.area_field]} area recorded` }); continue; }
-        const share = Number(u.area) / shareArea;
-        lines.push({ unit_id: u.id, amount: Math.round(pool! * share / 100) * 100,
-          basis: `${Number(u.area).toLocaleString('en-IN')} of ${shareArea.toLocaleString('en-IN')} sq ft ${areaLabel[p.area_field]} (${(share * 100).toFixed(2)}%) of ${rupee(pool!)}` });
-      } else lines.push({ unit_id: u.id, amount: Number(p.rate_paise), basis: 'Same for every home' });
-    }
-    if (!lines.length) fail(400, 'No homes would be charged by this plan. Check its place, kinds of home and rates.', 'invalid');
-    // Whole rupees per bill; what rounding leaves over goes to the largest share, so the bills add up to the pool.
-    if (pool !== null) {
-      const diff = Math.round(pool / 100) * 100 - lines.reduce((s, l) => s + l.amount, 0);
-      if (diff) lines.reduce((a, l) => l.amount > a.amount ? l : a).amount += diff;
-    }
-    const gstOf = (amount: number) => Math.round(amount * Number(p.gst_pct) / 100);
-    const ref = (await one(tx, `select app.next_ref('billing_run', 'BR') as ref`))!.ref;
-    const total = lines.reduce((s, l) => s + l.amount, 0), gst = lines.reduce((s, l) => s + gstOf(l.amount), 0);
-    const r = await one(tx, `insert into app.billing_runs (ref, plan_id, period_label, issue_on, due_on, total_paise, units, skipped, created_by, cost_from, cost_to, pool_paise, gst_paise)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
-      [ref, p.id, b.periodLabel, b.issueOn, due, total, lines.length, JSON.stringify(skipped), actor.personId, costFrom, costTo, pool, gst]);
-    await tx.query(`insert into app.billing_run_lines (run_id, unit_id, amount_paise, basis, gst_paise) select $1, x.u, x.a, x.b, x.g
-      from unnest($2::uuid[], $3::bigint[], $4::text[], $5::bigint[]) as x(u, a, b, g)`,
-      [r!.id, lines.map(l => l.unit_id), lines.map(l => l.amount), lines.map(l => l.basis), lines.map(l => gstOf(l.amount))]);
-    await audit('finance.run_drafted', 'billing_run', r!.id, `${ref}: ${p.name} for ${b.periodLabel}, ${lines.length} units, ${rupee(total)}${gst ? ` plus GST ${rupee(gst)}` : ''} (draft)`);
-    return { id: r!.id, ref, total, gst, pool, units: lines.length, skipped };
+    return draftRun(tx, actor, audit, z.object({ planId: uuid, periodLabel: text(40), issueOn: date, dueOn: date.optional(), costFrom: date.optional(),
+      costTo: date.optional() }).parse(req.body));
   }));
 
   app.post('/api/finance/runs/:id/post', async req => run.auth(req, async ({ tx, actor, audit }) => {
     if (!canKeepBooks(actor)) forbidden();
-    const r = await one(tx, `select r.*, c.name as plan, c.account_id, c.scope_node_id, c.bill_to from app.billing_runs r
-      join app.charge_plans c on c.tenant_id = r.tenant_id and c.id = r.plan_id where r.id = $1 for update of r`, [idParam.parse(req.params).id]) ?? notFound('That billing run');
-    if (r.status !== 'draft') fail(409, 'Only a draft run can be posted.', 'closed');
-    const lines = await many(tx, `select l.unit_id, l.amount_paise, l.gst_paise, l.basis, u.node_id, u.label from app.billing_run_lines l
-      join app.units u on u.tenant_id = l.tenant_id and u.id = l.unit_id where l.run_id = $1 order by u.label`, [r.id]);
-    const recv = await systemAccount(tx, 'receivables');
-    const total = lines.reduce((s, l) => s + Number(l.amount_paise), 0), gst = lines.reduce((s, l) => s + Number(l.gst_paise), 0);
-    const j = await post(tx, actor, { kind: 'charge', date: r.issue_on, dueOn: r.due_on, narration: `${r.plan}: ${r.period_label}`, source: 'billing',
-      lines: [...lines.map(l => ({ accountId: recv.id, debit: Number(l.amount_paise) + Number(l.gst_paise), unitId: l.unit_id, nodeId: l.node_id,
-          memo: Number(l.gst_paise) ? `${l.basis}; GST ${rupee(Number(l.gst_paise))}` : l.basis })),
-        { accountId: r.account_id, credit: total, nodeId: r.scope_node_id, memo: `${lines.length} units` },
-        ...(gst ? [{ accountId: (await systemAccount(tx, 'gst_output')).id, credit: gst, nodeId: r.scope_node_id, memo: 'GST on the bills' }] : [])] });
-    // Each bill gets its own number and the name it is addressed to: the owner, or the company or tenant occupying the unit.
-    for (const l of lines) await tx.query(`update app.billing_run_lines set bill_no = app.next_ref('bill', 'BL'), bill_to = $3 where run_id = $1 and unit_id = $2`,
-      [r.id, l.unit_id, await billTo(tx, l.unit_id, r.bill_to)]);
-    await tx.query(`update app.billing_runs set status = 'posted', journal_id = $2, posted_by = $3, posted_at = now(), total_paise = $4, gst_paise = $5 where id = $1`,
-      [r.id, j.id, actor.personId, total, gst]);
-    await audit('finance.run_posted', 'billing_run', r.id, `${r.ref} posted as ${j.ref}: ${lines.length} bills, ${rupee(total)}${gst ? ` plus GST ${rupee(gst)}` : ''}`);
-    return { journal: j, total, gst, units: lines.length };
+    return postRun(tx, actor, audit, idParam.parse(req.params).id);
   }));
 
   app.post('/api/finance/runs/:id/cancel', async req => run.auth(req, async ({ tx, actor, audit }) => {

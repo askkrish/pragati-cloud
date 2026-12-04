@@ -114,8 +114,19 @@ if (hasDemos && demos.json.places.some((p: any) => p.place === 'site:riverside-c
       await check('Campus: checkpoint labels', async () => list(await call('GET', '/api/checkpoints')));
       await check('Campus: shift handovers', async () => { const r = await call('GET', '/api/shift-handovers'); return r.status === 200 && r.json.handovers.length ? true : `HTTP ${r.status}`; });
     }
-    if (signedIn && label === 'Owner')
+    if (signedIn && label === 'Site manager') {
+      // Phase 3, read only: purchases by step and the bookings desk.
+      await check('Campus: Buying', async () => { const r = await call('GET', '/api/buying'); return r.status === 200 && r.json.purchases.length && r.json.services.length ? true : `HTTP ${r.status}`; });
+      await check('Campus: bookings desk', async () => { const r = await call('GET', '/api/bookings/desk'); return r.status === 200 && Array.isArray(r.json.upcoming) ? true : `HTTP ${r.status}`; });
+    }
+    if (signedIn && label === 'Committee')
+      await check('Campus: closing the month', async () => { const r = await call('GET', '/api/finance/month'); return r.status === 200 && r.json.steps?.bills ? true : `HTTP ${r.status}`; });
+    if (signedIn && label === 'Office admin')
+      await check('Campus: an office\'s CAM bills', async () => list(await call('GET', '/api/my/bills')));
+    if (signedIn && label === 'Owner') {
       await check('Campus: a home\'s visitors', async () => { const r = await call('GET', '/api/gate/mine'); return r.status === 200 && r.json.units.length ? true : `HTTP ${r.status}`; });
+      await check('Campus: facilities to book', async () => { const r = await call('GET', '/api/bookings/facilities'); return r.status === 200 && r.json.facilities.length ? true : `HTTP ${r.status}`; });
+    }
     if (signedIn) await call('POST', '/api/auth/signout', {});
   }
   await check('Campus: operator brand on top', async () => {
@@ -123,10 +134,12 @@ if (hasDemos && demos.json.places.some((p: any) => p.place === 'site:riverside-c
     const r = await call('GET', '/api/public/community');
     return r.json?.operatorName === 'Demo Facility Services' ? true : `operator ${r.json?.operatorName}`;
   });
-  await check('Operator portfolio', async () => {
+  await check('Operator portfolio and invoices', async () => {
     if (!await signInAs('op:demo-fs', '+919000050100')) return 'could not sign in';
     const p = await call('GET', '/api/operator/portfolio');
+    const inv = await call('GET', '/api/operator/invoices');
     await call('POST', '/api/auth/signout', {});
+    if (inv.status !== 200 || !inv.json.invoices.length) return `invoices: HTTP ${inv.status}`;
     return p.status === 200 && p.json.sites.length >= 1 ? true : `HTTP ${p.status}`;
   });
   await call('POST', '/api/public/demo', { place: 'site:riverside-commons' });

@@ -181,13 +181,14 @@ export function OperatorInvoiceView({ id }: { id: string }) {
 
 // ---------------------------------------------------------------- a home's or office's bills
 export function YourBills({ limit = 6, title = 'Your bills' }: { limit?: number; title?: string }) {
-  const { data } = useApi<any[]>('/api/my/bills');
-  if (!data?.length) return null;
+  const { data: all } = useApi<any[]>('/api/my/bills');
+  const data = (all ?? []).filter(b => !b.withdrawn);
+  if (!data.length) return null;
   return <section className="group">
     <header><h2>{t(title)}</h2></header>
     <div className="rows">{data.slice(0, limit).map(b => <Link key={`${b.run_id}-${b.unit_id}`} to={`/bills/${b.run_id}/${b.unit_id}`} className="row">
       <span><span className="title">{b.plan}: {b.period_label}</span><br />
-        <span className="meta">{b.bill_no} · {b.label}{b.bill_to ? ` · to ${b.bill_to}` : ''} · due {shortDate(b.due_on)}{b.withdrawn ? ' · withdrawn' : ''}</span></span>
+        <span className="meta">{[b.bill_no, b.label, b.bill_to ? `to ${b.bill_to}` : null, `due ${shortDate(b.due_on)}`].filter(Boolean).join(' · ')}</span></span>
       <span className="side num">{rs(Number(b.amount_paise) + Number(b.gst_paise))}</span></Link>)}</div>
   </section>;
 }
