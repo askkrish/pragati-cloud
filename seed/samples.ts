@@ -22,6 +22,7 @@ import { seedDelivery } from './delivery.ts';
 import { createStorage } from '../server/src/services/storage.ts';
 import { CAMPUS, seedCampus } from './campus.ts';
 import { seedCampusMoney } from './campus-money.ts';
+import { seedPlan } from './plan.ts';
 
 const appUrl = process.env.DATABASE_URL_APP ?? 'postgres://pragati_web:pragati-dev-only@localhost:5433/pragati_dev';
 const platformUrl = process.env.DATABASE_URL_PLATFORM ?? 'postgres://pragati_ops:pragati-dev-only@localhost:5433/pragati_dev';
@@ -350,6 +351,19 @@ for (const [slug, n] of [['maple-court', 101], ['riverside-greens', 202], ['palm
 
 // The campus's month of money (bills, CAM, the operator's invoices) and its facility bookings, once its books are in.
 await seedCampusMoney(pool, platform);
+
+// The committee's areas and owners, the site manager's list and a week of daily updates, kept current.
+for (const slug of [CAMPUS, 'maple-court']) {
+  const t = (await platform.query(`select id from app.tenants where slug = $1 and is_demo`, [slug])).rows[0];
+  if (t) await withTenant(pool, t.id, tx => seedPlan(tx, slug));
+}
+
+// Each demo community answers at <slug>.<base domain>, including those made before the domain was
+// set (docs/custom-domain.md). An address already registered is left as it is.
+for (const r of (await platform.query(`select id, slug from app.tenants where is_demo`)).rows) {
+  try { await platform.query(`select platform.add_domain($1, $2)`, [r.id, `${r.slug}.${baseDomain}`]); }
+  catch (e) { if ((e as { code?: string }).code !== '23505') throw e; }
+}
 
 // Visitors' names and numbers are kept for 90 days at the gate, in the demo as in real communities.
 const purged = (await platform.query(`select platform.purge_gate_details(90) as n`)).rows[0].n;

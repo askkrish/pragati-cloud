@@ -42,3 +42,9 @@ variable "ask_model" {
   type        = string
   default     = "claude-haiku-5-5"
 }
+
+variable "custom_hostnames" {
+  description = "Addresses on Pragati's own domain, for example riverside-commons.pragaticloud.in. Add the two DNS records from the custom_domain_dns output for each first; Azure then issues and renews a free certificate. Set base_domain to the same domain."
+  type        = list(string)
+  default     = []
+}

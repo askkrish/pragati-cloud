@@ -12,6 +12,7 @@ import { GateHome, VisitorsCard } from './Gate.tsx';
 import { Attendance, DutyCard, HandoversToSignOff, Patrols } from './Workforce.tsx';
 import { BookingsCard } from './Bookings.tsx';
 import { YourBills } from './Close.tsx';
+import { DailyPanel, MyAreasPanel, PlanHomePanel } from './Plan.tsx';
 
 export const HOME_LABEL: Record<Home, string> = {
   gate: 'Gate', rounds: 'My rounds', jobs: 'My jobs', team: 'My team', inbox: 'Inbox', site: 'Site today', decisions: 'Decisions',
@@ -23,7 +24,8 @@ export type NowItem = { type: 'job' | 'check' | 'approval'; id: string; ref: str
   status: string; priority?: string; kind?: string; category?: string; clock: Clock | null; response?: Clock | null; to: string; needs?: any };
 type Now = { home: Home; today: string; minute: string; site: string; operator: { name: string; contractRef: string; client: string } | null;
   duty: any; items: NowItem[]; counts?: Record<string, number>; scorecard?: Scorecard; staff?: Staff[]; steps?: Record<string, number>;
-  myDuty?: any; gate?: any; patrols?: any[]; roster?: { people: any[] }; handovers?: any[]; visitors?: any };
+  myDuty?: any; gate?: any; patrols?: any[]; roster?: { people: any[] }; handovers?: any[]; visitors?: any;
+  plan?: any; dailyUpdate?: any; latestUpdate?: any; myAreas?: any[] };
 type Scorecard = { days: number; sla: { planned_compliance_target_pct: number }; responsePct: number | null; fixPct: number | null; jobsMeasured: number;
   plannedPct: number | null; plannedDue: number; plannedMissed: number; openJobs: number; lateJobs: number; atRiskJobs: number; raised: number;
   pendingApprovals: number; contractStaff: number };
@@ -277,6 +279,8 @@ function SiteHome() {
       <div className="actions"><Link to="/search" className="button">{t('Find')}</Link><Link to="/work/orders/new" className="button primary">{t('Raise a job')}</Link></div>
     </div>
     <DutyCard duty={n.myDuty} onChange={reload} />
+    {n.dailyUpdate && <DailyPanel daily={n.dailyUpdate} canPost compact />}
+    {n.plan && <PlanHomePanel plan={n.plan} />}
     {n.scorecard && <section className="group"><header><h2>{t('Last 30 days')}</h2><Link to="/scorecard">{t('Monthly scorecard')}</Link></header>
       <ScoreKpis s={n.scorecard} /></section>}
     {(n.gate || n.roster) && <div className="kpis">
@@ -326,6 +330,9 @@ function DecisionsHome() {
         <span className="vote-cta">{t('Read and vote')}</span>
       </Link>)}
     </Group>
+    {n.plan && <PlanHomePanel plan={n.plan} />}
+    {n.plan && <DailyPanel canPost={false} compact />}
+    {n.myAreas && <MyAreasPanel areas={n.myAreas} />}
     {n.scorecard && <section className="group">
       <header><h2>{n.operator ? `${t('How')} ${n.operator.name} ${t('is doing')}` : t('How the site is doing')}</h2>
         <span className="actions"><Link to="/scorecard">{t('Monthly scorecard')}</Link><Link to="/packs">{t('Reports')}</Link></span></header>

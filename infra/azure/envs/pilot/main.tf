@@ -44,6 +44,10 @@ module "pilot" {
   image_tag = var.image_tag
   # Ask Pragathi stays off until the ANTHROPIC_API_KEY repository secret is added.
   anthropic_api_key = var.anthropic_api_key
+  # Pragati's own web address (docs/custom-domain.md): once the DNS records are in place, set the
+  # domain and list the addresses, for example
+  #   base_domain      = "pragaticloud.in"
+  #   custom_hostnames = ["demo.pragaticloud.in", "riverside-commons.pragaticloud.in"]
 }
 
 output "app_url" { value = module.pilot.app_url }
@@ -53,3 +57,7 @@ output "container_app" { value = module.pilot.container_app }
 output "db_job" { value = module.pilot.db_job }
 output "seed_job" { value = module.pilot.seed_job }
 output "resource_group" { value = module.pilot.resource_group }
+output "custom_domain_dns" {
+  value     = module.pilot.custom_domain_dns
+  sensitive = true
+}

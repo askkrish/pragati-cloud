@@ -1,0 +1,101 @@
+# Restore drill: proves the pilot's database can be brought back from Azure's backups.
+# Restores the database as it was 20 minutes ago onto a new, temporary server in the same private
+# network, checks the copy from inside that network (scripts/restore-check.ts, run as a one-off run
+# of the database job), then deletes the temporary server, whatever happened.
+#
+# Runs on the 4th of each month, when started by hand, and when this file or the check changes.
+# Cost: one Burstable B1ms server for under an hour, a few rupees. Nothing is written to the live
+# database. See docs/restore-drill.md.
+name: Restore drill
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "37 21 3 * *" # 03:07 on the 4th, India time
+  push:
+    branches: [main]
+    paths: [".github/workflows/restore-drill.yml", "scripts/restore-check.ts"]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+env:
+  ARM_CLIENT_ID: 0c469fd2-0924-44e5-a51a-60808d2be159
+  ARM_TENANT_ID: 2036fd27-cf23-457b-a0d1-70d810324981
+  ARM_SUBSCRIPTION_ID: 326ad94b-cd4a-4d88-82eb-b931b1414725
+  RG: rg-pragati-pilot
+  JOB: caj-pragati-pilot-db
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    environment: pilot
+    timeout-minutes: 100
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - run: az config set extension.use_dynamic_install=yes_without_prompt extension.dynamic_install_allow_preview=true
+
+      # After a push, the check runs from the image that push deploys: wait for the deploy to reach it.
+      - name: Wait for this version to be deployed
+        if: github.event_name == 'push'
+        run: |
+          for i in $(seq 1 60); do
+            IMAGE=$(az containerapp job show -g $RG -n $JOB --query "properties.template.containers[0].image" -o tsv)
+            case "$IMAGE" in *":$GITHUB_SHA") echo "deployed: $IMAGE"; exit 0 ;; esac
+            echo "waiting for the deploy ($IMAGE)"; sleep 30
+          done
+          echo "the deploy did not arrive in 30 minutes"; exit 1
+
+      - name: Restore to 20 minutes ago, as a new server in the same network
+        id: restore
+        run: |
+          SRC=$(az postgres flexible-server list -g $RG --query "[?!contains(name, '-drill-')].name | [0]" -o tsv)
+          SUBNET=$(az postgres flexible-server show -g $RG -n "$SRC" --query network.delegatedSubnetResourceId -o tsv)
+          ZONE=$(az postgres flexible-server show -g $RG -n "$SRC" --query network.privateDnsZoneArmResourceId -o tsv)
+          AT=$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)
+          NAME="psql-pragati-drill-$(date -u +%m%d%H%M)"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "at=$AT" >> "$GITHUB_OUTPUT"
+          echo "Restoring $SRC as it was at $AT onto $NAME"
+          START=$(date +%s)
+          az postgres flexible-server restore -g $RG -n "$NAME" --source-server "$SRC" --restore-time "$AT" \
+            --subnet "$SUBNET" --private-dns-zone "$ZONE" --yes --output none
+          echo "minutes=$(( ($(date +%s) - START) / 60 ))" >> "$GITHUB_OUTPUT"
+          HOST=$(az postgres flexible-server show -g $RG -n "$NAME" --query fullyQualifiedDomainName -o tsv)
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          echo "Restored in $(( ($(date +%s) - START) / 60 )) minutes: $HOST"
+
+      - name: Check the restored copy from inside the pilot's network
+        run: |
+          IMAGE=$(az containerapp job show -g $RG -n $JOB --query "properties.template.containers[0].image" -o tsv)
+          RUN=$(az containerapp job start -g $RG -n $JOB --image "$IMAGE" --container-name db --cpu 0.25 --memory 0.5Gi \
+            --command node --args dist/server/restore-check.js \
+            --env-vars DATABASE_URL_ADMIN=secretref:db-url-admin PRAGATI_OWNER_PASSWORD=secretref:owner-password \
+                       PRAGATI_WEB_PASSWORD=secretref:web-password DRILL_HOST=${{ steps.restore.outputs.host }} \
+                       RESTORE_TIME=${{ steps.restore.outputs.at }} \
+            --query name -o tsv)
+          echo "check started: $RUN"
+          for i in $(seq 1 60); do
+            STATUS=$(az containerapp job execution show -g $RG -n $JOB --job-execution-name "$RUN" --query properties.status -o tsv)
+            case "$STATUS" in Succeeded|Failed|Stopped|Degraded) break ;; esac
+            sleep 15
+          done
+          sleep 60 # logs reach Log Analytics a little after the run ends
+          az containerapp job logs show -g $RG -n $JOB --execution "$RUN" --container db 2>/dev/null || echo "(logs not available yet; see the job's execution history in the Azure portal)"
+          echo "Restore took ${{ steps.restore.outputs.minutes }} minutes; check: $STATUS"
+          test "$STATUS" = "Succeeded"
+
+      - name: Delete the temporary server
+        if: always()
+        run: |
+          for N in $(az postgres flexible-server list -g $RG --query "[?contains(name, '-drill-')].name" -o tsv); do
+            echo "deleting $N"; az postgres flexible-server delete -g $RG -n "$N" --yes
+          done

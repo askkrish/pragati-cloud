@@ -99,7 +99,13 @@ variable "operator_ip_ranges" {
 }
 
 variable "msg91_template_id" {
-  description = "DLT-registered SMS template for sign-in codes."
+  description = "MSG91's ID for the DLT-registered sign-in template (see docs/sms-sign-in.md)."
+  type        = string
+  default     = ""
+}
+
+variable "msg91_sender" {
+  description = "DLT-registered six-letter sender ID, if the MSG91 template does not already carry it."
   type        = string
   default     = ""
 }

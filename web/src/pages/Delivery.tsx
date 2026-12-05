@@ -1,6 +1,6 @@
 // Project delivery on a work order: requests for quotation, the contract and its changes,
 // milestones, and the handover. Permits for requests that need the committee's permission.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, rupees, shortDate } from '../api.ts';
 import { ErrorNote, Link, Sheet, useAction, useApi } from '../ui.tsx';
 
@@ -208,6 +208,8 @@ function HandoverForm({ workId, onDone }: { workId: string; onDone: () => void }
   const people = useApi<any[]>(`/api/work/${workId}/handover-people`);
   const assets = useApi<any[]>('/api/assets');
   const [f, setF] = useState({ tests: '', defects: '', warranty: '', recipientId: '', assetIds: [] as string[] });
+  // The owner of the job's area on the committee checks and accepts it, unless someone else is chosen.
+  useEffect(() => { const o = people.data?.find(p => p.areaOwner); if (o && !f.recipientId) setF(x => ({ ...x, recipientId: o.id })); }, [people.data]);
   const [file, setFile] = useState<File | null>(null);
   const { busy, error, run } = useAction();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
@@ -221,7 +223,7 @@ function HandoverForm({ workId, onDone }: { workId: string; onDone: () => void }
       {(assets.data ?? []).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <label className="field">Completion report or certificate (optional)<input type="file" accept=".pdf,image/*" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
     <label className="field">Who checks and accepts it<select required value={f.recipientId} onChange={set('recipientId')}><option value="">Choose</option>
-      {(people.data ?? []).map(p => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select></label>
+      {(people.data ?? []).map(p => <option key={p.id} value={p.id}>{p.full_name}{p.areaOwner ? ', owner of this area' : ''}</option>)}</select></label>
     <ErrorNote error={error} />
     <div className="actions"><button className="primary" disabled={busy}>Submit</button></div>
   </form>;

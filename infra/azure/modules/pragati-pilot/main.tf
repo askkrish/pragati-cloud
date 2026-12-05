@@ -385,6 +385,19 @@ resource "azurerm_container_app" "web" {
 }
 
 # Brings the database up to date: schema owner, migrations, service logins. Run before each release.
+# The pilot on Pragati's own web address: one binding per address, each with a certificate that
+# Azure issues and renews. The DNS records (see the custom_domain_dns output) must exist first.
+resource "azurerm_container_app_custom_domain" "community" {
+  for_each         = toset(var.custom_hostnames)
+  name             = each.value
+  container_app_id = azurerm_container_app.web.id
+
+  lifecycle {
+    # Azure fills these in when it issues the managed certificate; Terraform must not undo them.
+    ignore_changes = [certificate_binding_type, container_app_environment_certificate_id]
+  }
+}
+
 resource "azurerm_container_app_job" "db" {
   name                         = "caj-${var.name}-db"
   location                     = local.location

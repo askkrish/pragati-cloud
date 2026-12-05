@@ -29,6 +29,7 @@ import { RegisterImport } from './pages/Reading.tsx';
 import { startOffline } from './offline.ts';
 import { DocumentView, Library, NoticeBoard, NoticeView, Packs, PrintAnnual, PrintOwners, PrintStatement, PrintVoucher, PrintWeekly } from './pages/Notices.tsx';
 import { PrintMonthly, ScorecardPage } from './pages/Scorecard.tsx';
+import { AreasPage, PlanPage, PrintReview } from './pages/Plan.tsx';
 import { AssetList, AssetNew, AssetView, isStaff, Requests, RoutineList, RoutineNew, RoutineView, Today, WorkOrderNew, WorkOrders,
   WorkOrderView } from './pages/Work.tsx';
 
@@ -38,7 +39,7 @@ export type Community = { kind: 'site' | 'operator'; platformName: string; brand
 export type Home = 'gate' | 'rounds' | 'jobs' | 'team' | 'inbox' | 'site' | 'decisions' | 'money' | 'my_home' | 'premises' | 'off_duty';
 export type Me = { person: { id: string; name: string; phone: string; photo?: string | null; language?: string };
   roles: { key: string; name: string; scope: string | null; shift: string | null }[];
-  permissions: string[]; homes: any[]; premises: any[]; committees: any[]; waitingForMyVote: number; home: Home;
+  permissions: string[]; wholeCommunity?: string[]; homes: any[]; premises: any[]; committees: any[]; waitingForMyVote: number; home: Home;
   duty: { offDuty: boolean; nextShift: { name: string; startsAt: string } | null; contractEnded: boolean } };
 
 const Ctx = createContext<{ community: Community; me: Me; refreshMe: () => void; refreshCommunity: () => void } | null>(null);
@@ -118,6 +119,8 @@ function tabsFor(me: Me, community: Community): { tabs: Tab[]; phoneTabs: Tab[] 
   const hasHome = me.homes.length > 0 || me.premises.length > 0;
   const tabs = ([
     home,
+    // The committee's list for the site manager, agreed at each review.
+    me.wholeCommunity?.includes('plan.view') ? { to: '/list', label: t('List'), icon: Icon.list, match: starts('/list', '/areas') } : null,
     isStaff(me) ? { to: '/work/orders', label: t('Jobs'), icon: Icon.work, match: starts('/work/orders') } : null,
     isStaff(me) ? { to: '/work', label: t('Checks'), icon: Icon.planned, match: (p: string) => p === '/work' || starts('/work/routines', '/work/assets', '/work/qr')(p) } : null,
     hasHome && me.home !== 'money' ? { to: '/requests', label: t('Requests'), icon: Icon.report, match: starts('/requests') } : null,
@@ -214,6 +217,8 @@ function Frame() {
   else if (path === '/bookings/desk') page = <BookingDesk />;
   else if (path === '/buying') page = <BuyingPage />;
   else if (path === '/scorecard') page = <ScorecardPage />;
+  else if (path === '/list') page = <PlanPage />;
+  else if (path === '/areas') page = <AreasPage />;
   else if (path === '/work/register') page = <RegisterImport />;
   else if (path === '/more') page = <MoreMenu />;
   else if (path === '/settings') page = <SettingsPage />;
@@ -228,6 +233,7 @@ function Frame() {
     else if (path === '/print/owners') printed = <PrintOwners />;
     else if (path === '/print/annual') printed = <PrintAnnual />;
     else if (path === '/print/monthly') printed = <PrintMonthly />;
+    else if (path === '/print/review') printed = <PrintReview />;
     else if ((r = m(/^\/print\/statement\/([\w-]+)$/))) printed = <PrintStatement id={r[1]} />;
     else if ((r = m(/^\/print\/voucher\/([\w-]+)$/))) printed = <PrintVoucher id={r[1]} />;
     return <main className="print-main">{printed ?? <p>Not found</p>}</main>;

@@ -28,11 +28,12 @@ import { bookingRoutes } from './bookings.ts';
 import { buyingRoutes } from './buying.ts';
 import { moneyRoutes } from './money.ts';
 import { scorecardRoutes } from './scorecard.ts';
+import { planRoutes } from './plan.ts';
 
 export async function registerRoutes(app: FastifyInstance, run: Runner, svc: Services) {
   for (const r of [authRoutes, communityRoutes, propertyRoutes, peopleRoutes, committeeRoutes, approvalRoutes, recordRoutes,
     operationsRoutes, workRoutes, assetRoutes, procurementRoutes, financeRoutes, financeReportRoutes, noticeRoutes, deliveryRoutes, searchRoutes, readingRoutes, askRoutes, operatorRoutes, nowRoutes, siteRoutes, gateRoutes, workforceRoutes,
-    invoiceRoutes, bookingRoutes, buyingRoutes, moneyRoutes, scorecardRoutes]) {
+    invoiceRoutes, bookingRoutes, buyingRoutes, moneyRoutes, scorecardRoutes, planRoutes]) {
     await r(app, run, svc);
   }
 }

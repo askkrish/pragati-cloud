@@ -29,3 +29,13 @@ output "resource_group" {
 output "postgres_server" {
   value = azurerm_postgresql_flexible_server.this.name
 }
+
+output "custom_domain_dns" {
+  description = "The DNS records each custom address needs at the domain's registrar, before it is added to custom_hostnames. Read with: terraform output -json custom_domain_dns"
+  sensitive   = true # the verification ID may be marked sensitive by the provider
+  value       = {
+    cname = "<address>  CNAME  ${azurerm_container_app.web.ingress[0].fqdn}"
+    txt   = "asuid.<address>  TXT  ${azurerm_container_app.web.custom_domain_verification_id}"
+    bound = [for d in azurerm_container_app_custom_domain.community : d.name]
+  }
+}

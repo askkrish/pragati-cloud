@@ -62,6 +62,21 @@ How each site was looked after, month by month, for the operator and for the com
 | Demo campus | Riverside Commons has at least 60 days of history from the first of a month (jobs, planned checks, patrol scans, check-ins with an occasional absence, the gate, handovers and court bookings), the older month a little weaker than the recent one. Each generator fills the days before its earliest record once, then tops up every hour. |
 | Demo scripts | 15 minutes for each buyer, the operator and the association, and a route for both together: [docs/DEMO.md](docs/DEMO.md). |
 
+## The rebuild, phase 5: how a committee works with one site manager (December 2026)
+
+Learnt at JAOA, where twelve committee members work through one facility manager ([docs/learnings-from-jaoa.md](docs/learnings-from-jaoa.md)).
+
+| Area | What works |
+| --- | --- |
+| Areas and owners | Twelve areas to start with (electrical, water, civil, lifts, fire, security, housekeeping, amenities, governance, finance, staff, compliance), each with an owner on the committee and a history of owners with reasons. Jobs, planned checks, assets and renewals fall into an area by choice, by their asset's or contract's kind, by their kind of work, or by the words in their title. Office bearers rename, add and reassign areas. |
+| The list | One ranked list of work for the site manager, agreed at each review (every 15 days by default): what will be done and by when, the area and its owner, late items marked. Committee members ask through the queue; office bearers and the committee coordinator rank it and change it between reviews, always with a reason. |
+| Safety first | A job raised or flagged as a safety matter goes to the top of the list and stays there until it is closed. |
+| Review pack | The list from start to end with what became of each item, the changes and their reasons, by area, what members asked for and the daily updates posted; printable. |
+| Daily update | The site manager's end-of-day post, drafted from the day's records, with a note; the committee sees who has read it. |
+| Homes | The site manager's home has the list and the update due from 18:00; the committee's home has the list, the latest update and the areas they own with renewals coming due. |
+| Nothing left with someone who left | Archiving a person unassigns their open jobs, passes their planned checks to the backup and frees the areas they owned, each with a note. |
+| Before real communities | SMS sign-in hardened and tested; own web address ready in Terraform; Tamil for every screen; internal security review and the brief for an outside test; a monthly restore drill; a draft data processing agreement. See [docs/security-and-dpdp.md](docs/security-and-dpdp.md). |
+
 ## What the original Phase 1 delivered
 
 | Area | What works |
@@ -187,7 +202,7 @@ npm run build && node --env-file=.env dist/server/main.js
 
 The app does not read `.env` by itself, so pass `--env-file=.env` (or export the values). Open http://riverside-commons.localhost:8080 (the demo campus: choose a role on the sign-in page), http://demo-fs.localhost:8080 (the operator's portfolio: 90000 50100), or the older samples http://maple-court.localhost:8080, http://riverside-greens.localhost:8080 and http://palm-meadows.localhost:8080 (administrators 90000 10001, 90000 20001 and 90000 30001). Demo communities show the sign-in code on screen. All sample data is invented.
 
-`npm test` runs 147 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
+`npm test` runs 162 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
 
 Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and [docs/HANDOVER.md](docs/HANDOVER.md).
 

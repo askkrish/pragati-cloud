@@ -10,6 +10,7 @@ import type { Runner, Services } from '../app.ts';
 import { many, one, type Tx } from '../db.ts';
 import { fail, forbidden, notFound } from '../errors.ts';
 import * as engine from '../services/approvals.ts';
+import { WORK_AREA } from '../services/plan.ts';
 import { localNow } from '../services/schedule.ts';
 import { compare, quotesFor, selectionsFor } from './procurement.ts';
 import { loadWork } from './work.ts';
@@ -304,12 +305,16 @@ export async function deliveryRoutes(app: FastifyInstance, run: Runner, _svc: Se
   app.get('/api/work/:id/handover-people', async req => run.auth(req, async ({ tx, actor }) => {
     const a = await loadWork(tx, actor, idParam.parse(req.params).id);
     if (!manages(actor, a.node)) forbidden();
-    return many(tx, `select distinct p.id, p.full_name from app.people p
+    // The owner of the job's area on the committee is suggested first: they check and accept the work.
+    const owner = (await one(tx, `select ar.owner_person_id as id from app.work_orders w join app.areas ar on ar.tenant_id = w.tenant_id
+      and ar.id = ${WORK_AREA()} where w.id = $1`, [a.w.id]))?.id ?? null;
+    const people = await many(tx, `select distinct p.id, p.full_name from app.people p
       left join app.memberships m on m.tenant_id = p.tenant_id and m.person_id = p.id and m.status = 'active'
       left join app.roles r on r.tenant_id = m.tenant_id and r.id = m.role_id and r.archived_at is null
       where p.archived_at is null and p.id <> $1 and (p.id = $2 or (r.permissions && array['operations.view', 'operations.manage']
         and (m.scope_node_id is null or m.scope_node_id = $3 or m.scope_node_id = any ($4::uuid[]))))
       order by p.full_name`, [actor.personId, a.w.assignee_person_id, a.node.id, a.node.ancestor_ids]);
+    return people.map(p => ({ ...p, areaOwner: p.id === owner })).sort((x, y) => Number(y.areaOwner) - Number(x.areaOwner));
   }));
 
   // Handovers waiting for this person, for the home screen.

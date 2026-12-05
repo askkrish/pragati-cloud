@@ -72,6 +72,14 @@ operators ─┬─ operator_clients ── service_contracts ── contract_si
 * **The report.** `monthlyReport` in `services/reports.ts` takes the contract covering the month (a management contract first; the operator's own on its side), measures only the work it covers (`categoriesFor`), and works out the service credit on the contract's terms; an issued invoice carrying that month's credit is shown with the figures it was prepared on. The AGM pack adds the year's `rangeCard`, the months' `trend`, the contract and its invoices, and `agmDraft` (agenda and resolutions; nothing is sent).
 * **Demo history.** `seed/history.ts` sets the start (the first of the month 60 days back); each campus generator fills the days before its earliest record once, then tops up. Charged bookings are made no earlier than 30 days back, so nothing is posted into a closed month.
 
+## The committee's list (Phase 5)
+
+* **Areas.** `app.areas` (number, name, scope, the kinds of work, asset and contract it takes, title keywords, owner) with `app.area_owner_changes` (from, to, from when, why). `app.area_for(area, category, asset kind, contract kind, title)` places anything: its own `area_id` first, then the asset's kind, the contract's kind, the kind of work, and last the area with most of its keywords in the title. It runs with the caller's rights, so the fence applies. `WORK_AREA()` and `CONTRACT_AREA()` in `services/plan.ts` are the SQL for a job and a renewal. A new community gets twelve areas when `platform.create_tenant` writes its template roles (trigger `roles_default_areas`).
+* **The list.** `app.plan_cycles` (one active per community, by a partial unique index), `app.plan_items` (position, commitment, by when, cost, safety, removed) and `app.plan_changes` (added, moved, removed, safety; with the reason). Starting a list closes the previous one and records each item's outcome (done, carried, dropped; late). Open safety jobs are added at the top even if left out; a change that would put anything above safety work, move safety down or take it off while open is refused. Work orders gain `safety`, `safety_at`, `plan_requested_by` and `plan_requested_at`.
+* **The daily update.** `app.daily_updates` (one a day, revisions counted, the drafted figures kept as posted) and `app.daily_update_reads`.
+* **Who.** `areas.manage`, `plan.view`, `plan.request`, `plan.steer` and `daily_update.post`, given to the template roles in migration 0016, with a new `coordinator` role. The list covers the whole community, so it needs those permissions community-wide (`actor.can(perm, null)`); a role for one block can ask for work in that block. `/api/me` returns `wholeCommunity` for the screens.
+* **Routes.** `routes/plan.ts`: `/api/areas` (list, add, edit, owner, assign), `/api/plan` (list, queue, changes, history), `/api/plan/requests`, `/api/plan/cycles`, `/api/plan/changes`, `/api/plan/review`, `/api/work/:id/safety`, `/api/daily-updates` (list, draft, post, read). Homes in `routes/now.ts`; renewals carry `area` and `mine`; the handover people list marks the area owner.
+
 ## Data model (Phase 1)
 
 ```
@@ -105,7 +113,7 @@ If two consecutive stages land on the same committee (a community-wide request w
 ## Sign-in
 
 1. The visitor enters a mobile number. The reply is identical whether or not the number has access, so the page can't be used to find out who lives there.
-2. If the number belongs to someone with access, a 6-digit code is sent by SMS (MSG91 with a DLT-registered template in production). Only an HMAC of the code is stored. Limits: 3 codes per number per 15 minutes, 30 per address per hour, 5 attempts per code, 5-minute expiry; Front Door adds its own limit.
+2. If the number belongs to someone with access, a 6-digit code is sent by SMS (MSG91 with a DLT-registered template in production; see [sms-sign-in.md](sms-sign-in.md)). A reply from MSG91 that is not a success, an unreachable MSG91 or a 10-second wait is a failed send, which the person is told about. Only an HMAC of the code is stored. Limits: 3 codes per number per 15 minutes, 30 per address per hour, 5 attempts per code, 5-minute expiry; Front Door adds its own limit.
 3. A correct code creates a session for that community only. The browser holds a random token in an HttpOnly, Secure, SameSite cookie; the database holds its SHA-256. Sessions end after 30 days, or 7 days unused, or at sign-out.
 
 Changes also require an `x-pragati: 1` header, which browsers will not send cross-site without a CORS approval this API never gives.

@@ -9,6 +9,8 @@ import { Quotations, seesProcurement } from './Procurement.tsx';
 import { Delivery, Permit, PERMIT_KINDS } from './Delivery.tsx';
 import { isNetworkError, queueCheck, useOffline } from '../offline.ts';
 import { TimeStrip, timeWords } from './Homes.tsx';
+import { t, tf } from '../i18n.ts';
+import { AreaChange, SafetyForm } from './Plan.tsx';
 export { CATEGORY };
 
 export const isStaff = (me: Me) => ['operations.view', 'operations.update', 'operations.manage'].some(p => can(me, p));
@@ -213,6 +215,7 @@ export function WorkOrderView({ id }: { id: string }) {
   const { data: w, loading, error, reload } = useApi(`/api/work/${id}`);
   const [move, setMove] = useState<any>(null);
   const [edit, setEdit] = useState(false);
+  const [listSheet, setListSheet] = useState<'' | 'area' | 'safety'>('');
   const act = useAction();
   if (loading && !w) return <Loading />;
   if (error) return <ErrorNote error={error} />;
@@ -228,7 +231,7 @@ export function WorkOrderView({ id }: { id: string }) {
   });
   return <>
     <PageHead title={w.title} crumbs={[back, { label: w.ref }]}>
-      <span>{['urgent', 'high'].includes(w.priority) && <span className={`tag pri-${w.priority}`}>{PRIORITY[w.priority]}</span>} <span className={`tag w-${w.status}`}>{w.statusLabel}</span></span>
+      <span>{w.safety && <span className="tag safety-tag">{t('Safety')}</span>} {['urgent', 'high'].includes(w.priority) && <span className={`tag pri-${w.priority}`}>{PRIORITY[w.priority]}</span>} <span className={`tag w-${w.status}`}>{w.statusLabel}</span></span>
     </PageHead>
     <dl className="facts">
       <div><dt>Kind</dt><dd>{KIND[w.kind]}, {CATEGORY[w.category].toLowerCase()}</dd></div>
@@ -240,16 +243,24 @@ export function WorkOrderView({ id }: { id: string }) {
       {w.estimatePaise && <div><dt>Estimate</dt><dd>{rupees(w.estimatePaise)}</dd></div>}
       {w.approval && <div><dt>Approval</dt><dd><Link to={`/approvals/${w.approval.id}`}>{w.approval.ref}</Link>, {w.approval.status}</dd></div>}
       {w.routineRef && <div><dt>From routine</dt><dd><Link to={`/work/routines/${w.routineId}`}>{w.routineRef}</Link>, {shortDate(w.occurrenceOn)}</dd></div>}
+      {(w.area || w.actions.changeArea) && <div><dt>{t('Area')}</dt><dd>{w.area ? <>{w.area.number}. {t(w.area.name)}{w.area.owner ? `, ${w.area.owner}` : `, ${t('no owner yet')}`}</> : t('Not in an area')}
+        {w.actions.changeArea && <> <button className="link-button" onClick={() => setListSheet('area')}>{t('Change')}</button></>}</dd></div>}
+      {w.onList && <div><dt>{t('On the list')}</dt><dd><Link to="/list">{tf('{n} on list {l}', { n: w.onList.position, l: w.onList.listNumber })}</Link>: {w.onList.commitment}</dd></div>}
     </dl>
     <JobPath w={w} />
     {w.details && <p style={{ maxWidth: '68ch', whiteSpace: 'pre-wrap' }}>{w.details}</p>}
-    {(w.actions.moves.length > 0 || w.actions.edit || w.actions.requestApproval) && <div className="actions">
+    {(w.actions.moves.length > 0 || w.actions.edit || w.actions.requestApproval || w.actions.flagSafety) && <div className="actions">
       {w.actions.moves.map((m: any, i: number) => <button key={m.to} className={i === 0 ? 'primary' : ''} disabled={act.busy}
         onClick={() => m.needsNote || m.to === 'cancelled' ? setMove(m) : doMove(m.to)}>{m.label}</button>)}
       {w.actions.edit && <button onClick={() => setEdit(true)}>Assign or change</button>}
       {w.actions.requestApproval && <button disabled={act.busy} onClick={() => act.run(async () => {
         const r = await api.post(`/api/work/${id}/approval`, {}); refreshMe(); navigate(`/approvals/${r.id}`); })}>Send for approval</button>}
+      {w.actions.flagSafety && <button onClick={() => setListSheet('safety')}>{t('Flag as safety')}</button>}
     </div>}
+    <Sheet open={listSheet === 'area'} onClose={() => setListSheet('')} title={t('Change the area')}>
+      {listSheet === 'area' && <AreaChange workId={id} current={w.area} onDone={() => { setListSheet(''); reload(); }} />}</Sheet>
+    <Sheet open={listSheet === 'safety'} onClose={() => setListSheet('')} title={t('Flag as safety')}>
+      {listSheet === 'safety' && <SafetyForm workId={id} onDone={() => { setListSheet(''); reload(); }} />}</Sheet>
     <ErrorNote error={act.error} />
     {w.permit && <Permit w={w} onChange={reload} />}
     {staffView && seesProcurement(me) && <Quotations workId={id} onChange={reload} />}
@@ -360,7 +371,7 @@ export function WorkOrderNew() {
   const assets = useApi<any[]>(seesAll(me) ? '/api/assets' : null);
   const qs = query();
   const [f, setF] = useState({ kind: can(me, 'operations.manage') ? 'maintenance' : 'incident', title: '', details: '', category: 'general', priority: 'normal',
-    nodeId: '', assetId: qs.get('asset') ?? '', assigneeId: '', dueOn: '', estimate: '' });
+    nodeId: '', assetId: qs.get('asset') ?? '', assigneeId: '', dueOn: '', estimate: '', safety: false });
   const { busy, error, run } = useAction();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   useEffect(() => {
@@ -373,7 +384,7 @@ export function WorkOrderNew() {
     <PageHead title="New work order" crumbs={[{ to: '/work/orders', label: 'Work orders' }]} />
     <form className="form" style={{ maxWidth: 680 }} onSubmit={e => { e.preventDefault(); run(async () => {
       const r = await api.post('/api/work', { ...f, assetId: f.assetId || null, assigneeId: f.assigneeId || null, dueOn: f.dueOn || null, estimate: f.estimate || null,
-        nodeId: f.nodeId || undefined });
+        nodeId: f.nodeId || undefined, safety: f.kind !== 'project' && f.safety });
       navigate(`/work/orders/${r.id}`);
     }); }}>
       <div className="two">
@@ -395,6 +406,8 @@ export function WorkOrderNew() {
         {mgr && <label className="field">Due by<input type="date" value={f.dueOn} onChange={set('dueOn')} /></label>}
         {mgr && <label className="field">Estimate, ₹<input inputMode="decimal" value={f.estimate} onChange={set('estimate')} /></label>}
       </div>
+      {f.kind !== 'project' && <label className="check"><input type="checkbox" checked={f.safety} onChange={e => setF({ ...f, safety: e.target.checked })} />
+        <span>{t('This is a safety matter: someone could get hurt')}<br /><span className="quiet small">{t('It goes straight to the top of the list.')}</span></span></label>}
       <ErrorNote error={error} />
       <div className="actions"><button className="primary" disabled={busy}>Raise work order</button></div>
     </form>

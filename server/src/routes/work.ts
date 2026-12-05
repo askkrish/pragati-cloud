@@ -12,6 +12,7 @@ import * as engine from '../services/approvals.ts';
 import { IN_SCOPE, manages, myHomes, nodeRef, personExists, PLACE, sees, seeScopes } from '../services/operations.ts';
 import { localNow } from '../services/schedule.ts';
 import { jobClocks, RESPONDED_AT, siteSla } from '../services/sla.ts';
+import { safetyToTop, WORK_AREA } from '../services/plan.ts';
 import { CATEGORIES } from './operations.ts';
 import { date, idParam, rupeesToPaise, text, uuid, z } from './z.ts';
 
@@ -92,7 +93,7 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
       closed: `w.status in ('closed', 'cancelled')`,
       raised: `w.raised_by = $2`,
     };
-    const rows = await many(tx, `select w.id, w.ref, w.kind, w.title, w.category, w.priority, w.status, w.due_on, w.created_at,
+    const rows = await many(tx, `select w.id, w.ref, w.kind, w.title, w.category, w.priority, w.status, w.due_on, w.created_at, w.safety,
         w.raised_by = $2 as mine_raised, ${PLACE()} as place, u.label as unit, ap.full_name as assignee, rp.full_name as raised_by,
         (w.due_on < $3::date and w.status in ('new', 'open', 'in_progress', 'on_hold')) as overdue
       from app.work_orders w join app.property_nodes n on n.tenant_id = w.tenant_id and n.id = w.node_id
@@ -102,7 +103,8 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
       where (${IN_SCOPE(1)} or w.assignee_person_id = $2 or w.raised_by = $2) and ${cond[q.view]}
         and ($4::text is null or w.kind = $4) and ($6::uuid is null or w.asset_id = $6)
         and ($5::text is null or w.title ilike '%' || $5 || '%' or w.ref ilike $5 || '%' or u.label ilike $5 || '%')
-      order by array_position(array['urgent', 'high', 'normal', 'low'], w.priority), w.due_on nulls last, w.created_at desc
+      order by (w.safety and w.status in ('new', 'open', 'in_progress', 'on_hold')) desc,
+        array_position(array['urgent', 'high', 'normal', 'low'], w.priority), w.due_on nulls last, w.created_at desc
       limit 300`, [seeScopes(actor), actor.personId, day, q.kind ?? null, q.q || null, q.assetId ?? null]);
     // People who only raised requests see their own, without staff details.
     return rows.map(r => r.mine_raised && !actor.canAnywhere('operations.view') && !actor.canAnywhere('operations.manage')
@@ -122,6 +124,13 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
     const canPropose = staff && actor.can('approvals.propose', a.node);
     const permit = await permitState(tx, w, await today(tx));
     const contract = w.kind === 'project' ? await one(tx, `select ref, signed_on from app.contracts where work_order_id = $1`, [w.id]) : null;
+    // The committee area the job belongs to, and where it stands on the site manager's list.
+    const area = staff ? await one(tx, `select ar.id, ar.number, ar.name, ar.owner_person_id as "ownerId", p.full_name as owner, (w.area_id is not null) as chosen
+      from app.work_orders w join app.areas ar on ar.tenant_id = w.tenant_id and ar.id = ${WORK_AREA()}
+      left join app.people p on p.tenant_id = ar.tenant_id and p.id = ar.owner_person_id where w.id = $1`, [w.id]) : null;
+    const onList = staff ? await one(tx, `select i.position, i.commitment, i.due_on as "dueOn", c.number as "listNumber" from app.plan_items i
+      join app.plan_cycles c on c.tenant_id = i.tenant_id and c.id = i.cycle_id and c.status = 'active'
+      where i.work_order_id = $1 and i.removed_at is null`, [w.id]) : null;
     // The two clocks of a request or incident: response and fix, against the site's targets.
     const responded = (await one(tx, `select ${RESPONDED_AT()} as at from app.work_orders w where w.id = $1`, [w.id]))?.at ?? null;
     const clocks = ['request', 'incident'].includes(w.kind) && w.status !== 'cancelled'
@@ -138,11 +147,14 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
       permitKind: w.permit_kind, permitLabel: w.permit_kind ? PERMIT_WORDS[w.permit_kind] : null,
       permit: w.permit_kind ? { granted: permit.granted, expired: !!permit.expired, latest: permit.latest, history: permit.history } : null,
       contract: staff ? contract : null,
+      area: area ?? null, onList: onList ?? null, safety: w.safety, safetyAt: w.safety_at,
       updates,
       // Contracted projects finish through the handover, not by marking them done.
       actions: { moves: moves(a).filter(m => !(m.to === 'done' && w.kind === 'project' && contract)), edit: a.manager, note: true, staffNote: staff,
         decidePermit: !!w.permit_kind && actor.can('permits.decide', a.node) && !['closed', 'cancelled'].includes(w.status),
-        requestApproval: canPropose && !(w.approval_request_id && w.approval_status === 'pending') && OPEN.includes(w.status) },
+        requestApproval: canPropose && !(w.approval_request_id && w.approval_status === 'pending') && OPEN.includes(w.status),
+        flagSafety: !w.safety && OPEN.includes(w.status) && (actor.can('plan.request', a.node) || a.manager || (staff && actor.can('operations.update', a.node))),
+        changeArea: staff && (a.manager || actor.can('areas.manage', null) || actor.can('plan.steer', null)) },
     };
   }));
 
@@ -152,9 +164,10 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
       category: z.enum(CATEGORIES).default('general'), priority: z.enum(PRIORITIES).default('normal'),
       nodeId: uuid.optional(), unitId: uuid.nullable().optional(), assetId: uuid.nullable().optional(),
       assigneeId: uuid.nullable().optional(), dueOn: date.nullable().optional(), estimate: rupeesToPaise,
-      permitKind: z.enum(PERMIT_KINDS).nullable().optional(),
+      permitKind: z.enum(PERMIT_KINDS).nullable().optional(), safety: z.boolean().default(false),
     }).parse(req.body);
     if (b.permitKind && b.kind !== 'request') fail(400, 'Permits are for requests.', 'invalid');
+    if (b.safety && b.kind === 'project') fail(400, 'Raise the safety matter as an incident or a job.', 'invalid');
     let nodeId = b.nodeId ?? null;
     let unit: any = null;
     if (b.unitId) {
@@ -184,7 +197,12 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
         managerFields ? b.assigneeId ?? null : null, managerFields ? b.dueOn ?? null : null, managerFields ? b.estimate : null, b.permitKind ?? null]);
     await tx.query(`insert into app.work_updates (work_order_id, person_id, kind, body, to_status) values ($1, $2, 'created', $3, $4)`,
       [w!.id, actor.personId, b.kind === 'request' ? (b.permitKind ? `Request raised; needs the committee's permission (${PERMIT_WORDS[b.permitKind].toLowerCase()})` : 'Request raised') : 'Work order raised', status]);
-    await audit('work.created', 'work_order', w!.id, `${ref} raised: ${b.title}`, { kind: b.kind, nodeId: node.id });
+    // A safety matter goes to the top of the site manager's list straight away.
+    if (b.safety) {
+      await tx.query(`update app.work_orders set safety = true, safety_at = now() where id = $1`, [w!.id]);
+      await safetyToTop(tx, w!.id, actor.personId, 'Raised as a safety matter');
+    }
+    await audit('work.created', 'work_order', w!.id, `${ref} raised: ${b.title}`, { kind: b.kind, nodeId: node.id, safety: b.safety });
     return { id: w!.id, ref };
   }));
 

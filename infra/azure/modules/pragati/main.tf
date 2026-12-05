@@ -376,7 +376,7 @@ resource "azurerm_log_analytics_workspace" "this" {
   location            = var.location
   resource_group_name = azurerm_resource_group.this.name
   sku                 = "PerGB2018"
-  retention_in_days   = 90
+  retention_in_days   = 365 # DPDP Rules 6 and 8: logs kept at least a year (from 13 May 2027)
   tags                = local.tags
 }
 
@@ -485,6 +485,10 @@ resource "azurerm_container_app" "web" {
       env {
         name  = "MSG91_TEMPLATE_ID"
         value = var.msg91_template_id
+      }
+      env {
+        name  = "MSG91_SENDER"
+        value = var.msg91_sender
       }
       env {
         name  = "STORAGE_DRIVER"

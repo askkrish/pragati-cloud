@@ -19,19 +19,23 @@ Under the Digital Personal Data Protection Act, 2023 and its Rules (notified Nov
 | Access on a need-to-know basis | Roles per community, limited to a block or phase where needed. Owners see their own homes; other residents' phone numbers are hidden from them. |
 | Records of processing | Every change is in the audit trail with who, what and when; it cannot be edited or deleted, even by the schema owner. |
 | Data principal requests (access, correction, erasure) | Administrators can correct records and archive people. The full export answers access requests. Erasure that conflicts with the association's legal record-keeping (ownership history, approvals) needs a policy decision per association. |
-| Breach notification | Front Door, database and Key Vault logs go to Log Analytics for 90 days. A breach runbook and the notification templates (to the Board and to affected residents) are to be written before go-live. |
+| Breach notification | Front Door, database and Key Vault logs go to Log Analytics for 365 days in production (the DPDP Rules want at least a year from 13 May 2027). A breach runbook and the notices (to the Board within 72 hours, to affected residents, and to CERT-In within 6 hours) are to be written with the lawyer. |
 | Retention | Backups 35 days; deleted files recoverable for 30 days. Per-association retention periods to be set in the processing agreement. |
 | Data in India | All three tiers default to Central India, with geo-backups in South India. |
 
 ## Before the first paid community
 
-1. Data processing agreement and terms of service (lawyer).
-2. Privacy notice template the association gives residents, in English and Tamil.
-3. External penetration test of a staging installation.
-4. Breach runbook and contacts; alert rules in Azure Monitor.
-5. Restore drill: restore the shared database to a new server and check one community end to end.
-6. Tamil interface text reviewed by a native speaker.
-7. DLT registration of the SMS sender and template with MSG91.
+| Item | Done in the code | Still needs |
+| --- | --- | --- |
+| Data processing agreement | A draft for associations and operators, with the sub-processors and the DPDP Rules' timelines: [data-processing-agreement.md](data-processing-agreement.md) | A lawyer's review; the company's legal name and address |
+| Privacy notice for residents, English and Tamil | – | Written with the lawyer, from the agreement |
+| SMS sign-in | MSG91 sender hardened and tested ([sms-sign-in.md](sms-sign-in.md)) | Krish: DLT registration, MSG91 account, the key in Key Vault |
+| Own web address | Pilot binds listed addresses with free certificates; demo communities answer at `<slug>.<domain>` ([custom-domain.md](custom-domain.md)) | Krish: buy the domain, add two DNS records per address |
+| Tamil wording | Every screen phrase has Tamil; glossary for the reviewer ([tamil-review.md](tamil-review.md)) | A native speaker's reading |
+| Penetration test | Internal review done and its fixes made ([security-review-2026-12.md](security-review-2026-12.md)); brief for the firm ([pentest-scope.md](pentest-scope.md)) | A CERT-In empanelled firm, on a staging copy |
+| Restore drill | Monthly drill that restores, checks and cleans up ([restore-drill.md](restore-drill.md)) | Reading the first run's result in GitHub Actions |
+| Breach runbook and alerts | Logs kept a year in production | The runbook, notices and Azure Monitor alerts |
+| Production hosting | `modules/pragati` ready, not applied | A signed client, then applying it with the Azure owner present |
 
 ## Reporting a security problem
 

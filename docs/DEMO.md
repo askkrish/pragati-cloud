@@ -56,6 +56,19 @@ For a managing committee and its treasurer. The story: the committee sees how th
 | 13:45 | Kavitha Iyer, office admin, Brightline Analytics (+91 90000 50401), phone | My premises: the CAM bills in the company's name; the meeting room | – |
 | 14:30 | Vasudevan: Report packs, Owners' monthly update | Counts only, no names or amounts, for every owner | Questions. |
 
+### Add-on: the committee and its one site manager (5 minutes)
+
+For a committee that asks "how do twelve of us work with one manager?". Use it after 8:00 in B, or on its own.
+
+| Who and where | Show | Say |
+| --- | --- | --- |
+| Vasudevan, desktop: List | List 1, ranked: the storm drain cover at the top as a safety matter; each item says what will be done, by when, and whose area it is | "One list, agreed at the review. Nobody phones the site manager with their own priority." |
+| Vasudevan: Changes since the list was agreed | The DG overhaul moved up and the tree trimming taken off, each with its reason | "Changes between reviews happen, but everyone sees who made them and why." |
+| Saroja Venkat, coordinator (+91 90000 50204), phone: List | Move an item, try to put it above the safety item (refused), Add to the list from the queue | "Members ask through the queue; the coordinator and office bearers rank it. Safety stays on top until it is closed." |
+| Deepa Raghavan, site manager: Site today | The list and Write today's update (after 6 pm; earlier it says when it is due) | "The day's update drafts itself from the records; she adds the note. The committee sees who has read it." |
+| Imran Sheikh, secretary (+91 90000 50203): List, Areas and their owners | Twelve areas, each owner, the history of owners with reasons | "Each of you owns an area; renewals and handovers in your area come to you." |
+| Imran: Review pack | What became of each item, the changes with reasons, by area | "This is the 15-day review meeting's paper." |
+
 If asked:
 - **Our site has no operator?** The same scorecard and monthly report work for an association that runs its own staff; the contract and credit parts simply do not appear.
 - **Who sees the money?** The committee and the treasurer; the operator's own site manager never sees the site's collections, and never approves the operator's invoice.

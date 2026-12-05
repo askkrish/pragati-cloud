@@ -6,7 +6,7 @@ Read this first on every task. The longer handover is in `docs/HANDOVER.md`.
 
 Pragati Cloud runs residential, commercial and mixed-use sites for owners' associations and for facility management companies (operators) from one codebase: each role's home with SLA clocks, operations checklists, work orders, procurement, project delivery, double-entry finance, committee approvals, notices, records, report packs, an operator's portfolio, an AI assistant (Ask Pragathi) and document reading. It is the multi-community successor to JAOA Pragati, which is a separate, live system.
 
-Status: a pilot on Azure with made-up demo data: the Riverside Commons campus run by Demo Facility Services, and three association-run communities. No real residents yet. The rebuild follows the blueprint of 4 December 2026 in four phases; Phase 1 (operators, contracts, mixed use, a home per role, the new look) Phase 2 (one job path, the gate, check-in, roster, patrols, shift handovers) Phase 3 (bills by occupier type, CAM on actual costs, the operator's invoices, the month's close, Buying, bookings) and Phase 4 (monthly scorecards, the portfolio by month, the client's monthly report, the AGM pack, two months of demo history, demo scripts in `docs/DEMO.md`) are done.
+Status: a pilot on Azure with made-up demo data: the Riverside Commons campus run by Demo Facility Services, and three association-run communities. No real residents yet. The rebuild follows the blueprint of 4 December 2026 in phases; Phase 1 (operators, contracts, mixed use, a home per role, the new look) Phase 2 (one job path, the gate, check-in, roster, patrols, shift handovers) Phase 3 (bills by occupier type, CAM on actual costs, the operator's invoices, the month's close, Buying, bookings) Phase 4 (monthly scorecards, the portfolio by month, the client's monthly report, the AGM pack, two months of demo history, demo scripts in `docs/DEMO.md`) and Phase 5 (the committee's areas and owners, the site manager's ranked list with safety first, the review pack, the daily update; and the pre-launch work in `docs/security-and-dpdp.md`) are done.
 
 ## Commands
 
@@ -15,7 +15,7 @@ Status: a pilot on Azure with made-up demo data: the Riverside Commons campus ru
 | Install | `npm ci` |
 | Build (web, type check, server bundle) | `npm run build` |
 | Type check only | `npm run typecheck` |
-| Tests (147, against a fresh Postgres database the tests create) | `npm test` (set `TEST_ADMIN_URL=postgres://<admin>@localhost:5432/postgres` if needed) |
+| Tests (162, against a fresh Postgres database the tests create) | `npm test` (set `TEST_ADMIN_URL=postgres://<admin>@localhost:5432/postgres` if needed) |
 | Local database: roles, database, migrations | `npm run db:setup -- postgres://<admin>@localhost:5432/postgres pragati_dev` |
 | Apply new migrations | `DATABASE_URL_OWNER=... npm run db:migrate` |
 | Demo data | `node --env-file=.env --import tsx seed/samples.ts` |
@@ -38,6 +38,8 @@ server/src/routes/gate.ts    visitors, passes and the home's answer; workforce.t
 server/src/services/roster.ts  who is on shift now, with leave and swapped shifts
 server/src/services/scorecard.ts  a site's card for a month (or any run of days), its measures, trend and shortfalls;
                        reports.ts the client's monthly report and the AGM draft; routes/scorecard.ts serves both sides
+server/src/services/plan.ts  areas (app.area_for), the list (start, change, safety first), the daily update draft;
+                       routes/plan.ts serves areas, the list, the review pack and daily updates
 server/src/routes/invoices.ts  the operator's monthly invoice (operator side and site side); money.ts the month's close;
                        bookings.ts facility bookings; buying.ts every purchase by step
 server/src/db.ts       one transaction per request, scoped to one site (withTenant) or one operator (withOperator), never both
@@ -45,18 +47,22 @@ server/src/actor.ts    who is asking, what they may do, their home; roles lapse 
 web/src/pages/         React screens, one per area; Homes.tsx (each role's home), Portfolio.tsx (operator's office),
                        Gate.tsx (gate, visitors, patrols, checkpoints), Workforce.tsx (check-in, handover, roster),
                        Close.tsx (the month's close, bills to pay, bills), Bookings.tsx, Buying.tsx,
-                       Scorecard.tsx (scorecard and monthly report, site and operator)
+                       Scorecard.tsx (scorecard and monthly report, site and operator),
+                       Plan.tsx (the list, areas, the daily update, the review pack)
 web/src/theme.ts       each person's background (white, sky, sand, mint, dark) and text size, on their own device
-web/src/i18n.ts        English and Tamil strings (Tamil is a draft awaiting native review)
+web/src/i18n.ts        English and Tamil strings; i18n-ta.ts the newer screens' Tamil (a draft awaiting native review; docs/tamil-review.md)
 db/migrations/         numbered SQL files, append-only
 seed/                  made-up demo communities; campus.ts builds Riverside Commons and refreshes its open jobs;
                        campus-day.ts tops up its gate, check-ins, checkpoint scans and handovers;
                        campus-money.ts its month of bills, CAM, the operator's invoices, purchases and bookings
-                       history.ts how far back the campus history goes (60 days from the first of a month)
+                       history.ts how far back the campus history goes (60 days from the first of a month);
+                       plan.ts the areas' owners, the list and a week of daily updates, kept current
 test/                  node:test suites; isolation.test.ts guards community separation
-scripts/               platform.ts (create/suspend communities), smoke.ts (live checks), db-setup.ts
+scripts/               platform.ts (create/suspend communities), smoke.ts (live checks), db-setup.ts,
+                       restore-check.ts (the restore drill's checks)
 infra/azure/           Terraform: modules/pragati-pilot (running), modules/pragati (production, not applied)
-.github/workflows/     ci.yml (every push and PR), deploy-pilot.yml (push to main deploys)
+.github/workflows/     ci.yml (every push and PR), deploy-pilot.yml (push to main deploys),
+                       restore-drill.yml (monthly: restore to a temporary server, check, delete)
 ```
 
 No ORM: SQL is written by hand. Inputs are checked with zod. Errors are thrown with `fail(status, message, code)`; the error's status property is `.status`.
@@ -67,7 +73,7 @@ No ORM: SQL is written by hand. Inputs are checked with zod. Errors are thrown w
 2. **Made-up data only.** Tests, seeds and screenshots use invented people and numbers. Never add real residents, bank details or JAOA records.
 3. **Every community table is fenced.** New tables holding community data get `tenant_id`, `enable` and `force row level security`, the `tenant_isolation` policy using `app.current_tenant()`, and foreign keys that include `tenant_id`, for example `(tenant_id, node_id) references app.property_nodes (tenant_id, id)`. Tables holding an operator's own data get `operator_id` and a policy using `app.current_operator()` instead. Never set both settings in one transaction. Never weaken `test/isolation.test.ts` or `test/operators.test.ts`.
 4. **The app's database role stays narrow.** The app connects as `pragati_web` (member of `pragati_app`). Never grant it ownership, `bypassrls`, delete on the audit trail, or access to sign-in tables. Never run the app as `pragati_owner`.
-5. **Migrations only move forward.** Never edit a migration already in `db/migrations/` (0001 to 0015 are deployed). Add the next number. New permission keys go into the permissions catalog and `platform.role_templates()` in the same migration.
+5. **Migrations only move forward.** Never edit a migration already in `db/migrations/` (0001 to 0016 are deployed). Add the next number. New permission keys go into the permissions catalog and `platform.role_templates()` in the same migration.
 6. **Money goes through the ledger.** Every posting is balanced double entry through `services/ledger.ts`. Never update balances directly or delete posted journals; corrections are reversals. Payment stays blocked while a voucher's GST check is pending.
 7. **Decisions go through the approval engine.** Expenses, vendor choices, contract changes, permits and projects use `services/approvals.ts` (subject_type and subject_id), never a flag set from the screen.
 8. **Permissions are checked on the server.** Every route checks its permission key. Search, Ask Pragathi and packs read data through `getAs` so a person never sees more than on the screens.

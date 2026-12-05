@@ -169,6 +169,8 @@ export const Icon = {
   team: svg(<><circle cx="8" cy="8" r="3" /><circle cx="16.5" cy="8.5" r="2.5" /><path d="M2.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" /><path d="M14.5 14.2c2.6 0 4.5 1.6 5 4.8" /></>),
   inbox: svg(<><path d="M3.5 13.5 6 5h12l2.5 8.5V19H3.5z" /><path d="M3.5 13.5H8l1.5 2.5h5l1.5-2.5h4.5" /></>),
   gauge: svg(<><path d="M4 16a8 8 0 1 1 16 0" /><path d="m12 16 4-5" /><path d="M4 16h3M17 16h3" /></>),
+  // A numbered list: the committee's ranked list for the site manager.
+  list: svg(<><path d="M10 6h10M10 12h10M10 18h10" /><path d="M4 5l1.5-1v4.5" /><path d="M3.5 13.5c0-1 .7-1.5 1.5-1.5s1.5.5 1.5 1.3c0 1.2-3 2.2-3 3.7h3" /></>),
   building: svg(<><rect x="4" y="3" width="11" height="18" rx="1" /><path d="M15 9h5v12h-5M7.5 7h4M7.5 11h4M7.5 15h4M17.5 13v.1M17.5 17v.1" /></>),
   scan: svg(<><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" /><path d="M7 12h10" /></>),
   camera: svg(<><path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></>),

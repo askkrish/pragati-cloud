@@ -36,4 +36,20 @@ Done in modules 6 and 7, after a line-by-line check of JAOA's code: project deli
 
 Done in module 8: JAOA's scanned register import and verified quotation intake, now reading quotations, invoices and register pages into forms the person confirms; voice entry in Tamil and English; profile photos; and each person's own home screen.
 
-Everything in JAOA Pragati now has a home in Pragati Cloud. What remains before real communities: SMS sign-in (MSG91 and DLT), a custom domain, a Tamil review of the wording, a penetration test, a restore drill, and the data processing agreement. These modules plug into the approval engine through `subject_type` and `subject_id`, as work orders already do.
+## December 2026: how a committee works with one site manager
+
+At JAOA, a committee of twelve, each with an area of responsibility, works through one facility manager (Appu). Twelve people each asking him for things directly does not work: he cannot tell what comes first, and nobody can see why something slipped. The answer agreed at JAOA, from 1 January 2027, is now in both systems; in Pragati Cloud it is Phase 5:
+
+| At JAOA | In Pragati Cloud |
+| --- | --- |
+| Twelve committee portfolios, each with an owner | **Areas**: twelve to start with, each with an owner on the committee and a history of owners with reasons. Jobs, planned checks, assets and renewals fall into an area by their own choice, their asset's kind, their contract's kind, their kind of work, or the words of their title (JAOA's keyword matching). |
+| Appu's one ranked 15-day list, agreed at each review | **The list**: ranked work for the site manager, agreed at each review (15 days by default, 7 to 31), each item with what will be done and by when. |
+| Members ask, the coordinator ranks | Members ask through the **queue** (`plan.request`); only people who steer the list rank it (`plan.steer`: office bearers and a new **coordinator** role). Every change between reviews keeps its reason. |
+| Safety fast lane | A job flagged as a safety matter goes to the top and stays there until it is closed; nothing can be put above it, and it cannot be taken off while open. |
+| The 15-day review pack | The **review pack**: the list from start to end with what became of each item (done, carried, taken off, late), the changes with their reasons, by area, what members asked for, and how many daily updates were posted. Printable. |
+| Appu's end-of-day update | The **daily update**: drafted from the day's records (jobs finished and raised, the list's progress, checks, safety still open), with the site manager's note; due from 18:00; the committee's reads are recorded. |
+| Renewals to the portfolio owner | Renewals show their area and owner; the owner sees them on their home. |
+| Handover reviewed by the portfolio owner | The handover form suggests the job's area owner to check and accept the work. |
+| Akash left; his work went to Appu | When someone is archived, their open jobs wait to be reassigned, their planned checks pass to the backup, and the areas they owned wait for a new owner, each with a note. |
+
+Everything in JAOA Pragati now has a home in Pragati Cloud. What remains before real communities is tracked in [security-and-dpdp.md](security-and-dpdp.md): the code side of each item is done; what is left needs Krish, a lawyer, a Tamil reader or an outside firm. These modules plug into the approval engine through `subject_type` and `subject_id`, as work orders already do.

@@ -13,6 +13,7 @@ import { clock, jobClocks, RESPONDED_AT, siteScorecard, siteSla, type Clock, typ
 import { siteBrand } from './community.ts';
 import { gateBoard, gateForMe } from './gate.ts';
 import { myDuty, patrolsToday, rosterToday } from './workforce.ts';
+import * as plan from '../services/plan.ts';
 
 export type NowItem = { type: 'job' | 'check' | 'approval'; id: string; ref: string | null; title: string; place: string | null;
   who: string | null; status: string; priority?: string; kind?: string; category?: string; clock: Clock | null; response?: Clock | null;
@@ -94,6 +95,20 @@ async function staffOnDuty(tx: Tx) {
    where m.status = 'active' and m.contract_id is not null order by r.name, p.full_name`);
   return rows.map(r => ({ id: r.id, name: r.full_name, role: r.role, roleKey: r.role_key, shift: r.shift ? `${r.shift} ${r.starts}–${r.ends}` : null,
     onShift: r.shift ? onShift(r.local_min, r.starts, r.ends, 0) : true }));
+}
+
+// The areas a committee member owns, with what is open in each and the renewals coming due.
+async function myAreas(tx: Tx, personId: string, day: string) {
+  const owned = await many(tx, `select id, number, name from app.areas where owner_person_id = $1 and archived_at is null order by number`, [personId]);
+  if (!owned.length) return [];
+  const ids = owned.map(a => a.id);
+  const open = await many(tx, `select ${plan.WORK_AREA()} as area_id, count(*)::int as n, count(*) filter (where w.due_on < $3::date)::int as late
+    from app.work_orders w where w.status = any ($1::text[]) and ${plan.WORK_AREA()} = any ($2::uuid[]) group by 1`, [plan.OPEN, ids, day]);
+  const renewals = await many(tx, `select c.id, c.ref, c.title, c.ends_on as "endsOn", (c.ends_on - $1::date) as "daysLeft", ${plan.CONTRACT_AREA()} as area_id
+    from app.asset_contracts c where c.renewed_by is null and c.archived_at is null and c.ends_on <= $1::date + c.remind_days
+      and ${plan.CONTRACT_AREA()} = any ($2::uuid[]) order by c.ends_on`, [day, ids]);
+  return owned.map(a => ({ ...a, openJobs: open.find(o => o.area_id === a.id)?.n ?? 0, late: open.find(o => o.area_id === a.id)?.late ?? 0,
+    renewals: renewals.filter(r => r.area_id === a.id).map(({ area_id, ...r }) => r) }));
 }
 
 export async function nowFor(c: Ctx) {
@@ -182,6 +197,9 @@ export async function nowFor(c: Ctx) {
         const g = await gateBoard(tx);
         out.gate = { today: g.today, inside: g.inside.length, waiting: g.waiting.filter((e: any) => e.status === 'waiting').length, expected: g.expected.length };
       }
+      // The list the committee agreed, and the end-of-day update the committee is waiting for.
+      if (actor.can('plan.view', null)) out.plan = await plan.summary(tx, local.day);
+      if (actor.can('daily_update.post', null)) out.dailyUpdate = await plan.dailyDue(tx, local.day, local.minute);
       break;
     }
     case 'decisions':
@@ -189,6 +207,11 @@ export async function nowFor(c: Ctx) {
       add(await myVotes(tx, actor.personId));
       if (actor.canAnywhere('operations.view')) out.scorecard = await siteScorecard(tx);
       out.counts = { pendingApprovals: (await one(tx, `select count(*)::int as n from app.approval_requests where status = 'pending'`))?.n ?? 0 };
+      if (actor.can('plan.view', null)) {
+        out.plan = await plan.summary(tx, local.day);
+        out.latestUpdate = (await plan.dailyUpdates(tx, actor.personId, 1))[0] ?? null;
+        out.myAreas = await myAreas(tx, actor.personId, local.day);
+      }
       break;
     }
     case 'premises':

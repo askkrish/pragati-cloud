@@ -29,6 +29,8 @@ export const config = {
     provider: (env.SMS_PROVIDER ?? (isProd ? '' : 'console')) as 'console' | 'msg91' | 'none' | '',
     msg91AuthKey: env.MSG91_AUTH_KEY ?? '',
     msg91TemplateId: env.MSG91_TEMPLATE_ID ?? '',
+    // Optional: the DLT-registered six-letter sender ID, when the MSG91 template does not carry it.
+    msg91Sender: env.MSG91_SENDER ?? '',
   },
   storage: {
     driver: (env.STORAGE_DRIVER ?? (isProd ? 'azure' : 'local')) as 'local' | 'azure',

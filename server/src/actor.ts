@@ -49,6 +49,10 @@ export class Actor {
   permissions() {
     return [...new Set(this.grants.flatMap(g => [...g.perms]))].sort();
   }
+  // What the person may do across the whole community, not just in one block or wing.
+  wholeCommunity() {
+    return [...new Set(this.grants.filter(g => g.scope === null).flatMap(g => [...g.perms]))].sort();
+  }
   // The screen the person opens to. A role set to 'auto' (a community's own role) is placed by what it allows.
   home(hasHomes: { homes: boolean; premises: boolean }): Home {
     const homes = new Set(this.grants.map(g => !g.home || g.home === 'auto' ? autoHome(g.perms) : g.home));

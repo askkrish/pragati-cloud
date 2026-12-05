@@ -1,6 +1,7 @@
 // Interface words in English and Tamil. Tamil strings are a first draft for review by a native
 // speaker before launch; anything missing falls back to English.
 import { useSyncExternalStore } from 'react';
+import { taMore } from './i18n-ta.ts';
 
 const ta: Record<string, string> = {
   Home: 'முகப்பு', Places: 'இடங்கள்', Approvals: 'ஒப்புதல்கள்', People: 'நபர்கள்', More: 'மேலும்',
@@ -64,7 +65,8 @@ const ta: Record<string, string> = {
   'Any time today': 'இன்று எப்போது வேண்டுமானாலும்', photo: 'புகைப்படம்', You: 'நீங்கள்', 'Nothing you reported is open.': 'நீங்கள் தெரிவித்தவற்றில் எதுவும் நிலுவையில் இல்லை.',
   'No rounds are set for you today.': 'இன்று உங்களுக்குச் சுற்றுகள் இல்லை.',
 };
-const dict: Record<string, Record<string, string>> = { ta };
+// The newer screens' words come from i18n-ta.ts; a word in both keeps the wording above.
+const dict: Record<string, Record<string, string>> = { ta: { ...taMore, ...ta } };
 
 let lang = (() => { try { return localStorage.getItem('pragati.lang') ?? 'en'; } catch { return 'en'; } })();
 const listeners = new Set<() => void>();

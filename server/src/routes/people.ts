@@ -101,8 +101,21 @@ export async function peopleRoutes(app: FastifyInstance, run: Runner, _svc: Serv
     await tx.query(`update app.memberships set status = 'disabled', disabled_at = now() where person_id = $1 and status = 'active'`, [id]);
     await tx.query(`update app.people set archived_at = now(), user_id = null where id = $1`, [id]);
     await ensureAdministratorRemains(tx);
-    await audit('person.archived', 'person', id, `Archived ${p.full_name}`);
-    return { ok: true };
+    // Nothing is left with someone who has gone: their open jobs wait to be given to someone else,
+    // their planned checks pass to the backup, and the areas they owned wait for a new owner.
+    const jobs = await many(tx, `update app.work_orders set assignee_person_id = null
+      where assignee_person_id = $1 and status in ('new', 'open', 'in_progress', 'on_hold') returning id`, [id]);
+    for (const j of jobs) await tx.query(`insert into app.work_updates (work_order_id, person_id, kind, body, staff_only) values ($1, $2, 'assigned', $3, true)`,
+      [j.id, actor.personId, `No longer given to anyone: ${p.full_name} has left`]);
+    const checks = await many(tx, `update app.routines set assignee_person_id = backup_person_id, backup_person_id = null
+      where assignee_person_id = $1 and archived_at is null returning id`, [id]);
+    await tx.query(`update app.routines set backup_person_id = null where backup_person_id = $1`, [id]);
+    const day = (await one(tx, `select (now() at time zone timezone)::date as d from app.tenants`))!.d;
+    const areas = await many(tx, `update app.areas set owner_person_id = null, owner_since = null where owner_person_id = $1 returning id`, [id]);
+    for (const x of areas) await tx.query(`insert into app.area_owner_changes (area_id, from_person_id, to_person_id, effective_on, reason, changed_by)
+      values ($1, $2, null, $3, $4, $5)`, [x.id, id, day, `${p.full_name} left`, actor.personId]);
+    await audit('person.archived', 'person', id, `Archived ${p.full_name}`, { jobsUnassigned: jobs.length, checksPassed: checks.length, areasReleased: areas.length });
+    return { ok: true, jobsUnassigned: jobs.length, checksPassed: checks.length, areasReleased: areas.length };
   }));
 
   // ---------------------------------------------------------------- roles

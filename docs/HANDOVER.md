@@ -54,6 +54,8 @@ The pilot's address opens the Riverside Commons campus (run by Demo Facility Ser
 | +91 90000 50011 / 50012 | Murugan Sekar / Selvam Rajan | Security guard, day / night |
 | +91 90000 50021 / 50022 | Meena Kannan / Valli Perumal | Housekeeping, day / night (Tamil) |
 | +91 90000 50201 | Vasudevan Iyer | Association president (Decisions) |
+| +91 90000 50203 | Imran Sheikh | Secretary, office bearer: areas and the list |
+| +91 90000 50204 | Saroja Venkat | Committee coordinator: ranks the site manager's list |
 | +91 90000 50202 | Geetha Srinivasan | Treasurer (Money) |
 | +91 90000 50301 | Lakshmi Narayanan | Owner of A-702 (My home) |
 | +91 90000 50401 | Kavitha Iyer | Office admin, Brightline Analytics (My premises) |
@@ -71,6 +73,8 @@ Palm Meadows (the older sample, association-run):
 | +91 93000 00483 | Deepak Sharma | Owner |
 
 Demo data is refreshed every hour by the job `caj-pragati-pilot-demo`: new checks, and on the campus new job history, fresh open jobs, gate entries, check-ins, checkpoint scans and shift handovers.
+
+The committee's list (Phase 5): sign in as Vasudevan or Imran and open List: list 1 with a safety item on top, two changes with reasons, a week of daily updates from Deepa, and Areas and their owners. Saroja is the coordinator who ranks it. The seed rolls the list on when its review date passes and fills in missing daily updates, so the demo stays current.
 
 Scorecards and the two demos (Phase 4): the 15-minute scripts for the operator and for the association, and a route for both together, are in [DEMO.md](DEMO.md). Priya's portfolio shows each site's last month and this month, the service credits earned and what needs attention; each site opens to its scorecard and the client's monthly report. On the campus, Vasudevan (More, Scorecard) sees the same scorecard and report, and Report packs has the AGM pack with a draft agenda and resolutions. The campus keeps at least 60 days of history from the first of a month.
 
@@ -94,17 +98,19 @@ The pilot uses Azure free allowances. Before a community stores real data, move 
 
 ## What is left before real communities
 
-1. SMS sign-in: DLT registration of the sender and template, MSG91 account, then `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`.
-2. Own web address: buy the domain and follow the Domains step in `infra/azure/README.md`.
-3. Production installation: apply `modules/pragati` with the Azure owner present.
-4. Data processing agreement and terms (lawyer), naming Anthropic as a sub-processor; privacy notice in English and Tamil.
-5. Tamil review of `web/src/i18n.ts` and the print packs by a native speaker.
-6. External penetration test of a staging copy.
-7. Restore drill: restore the database to a new server, check one community end to end, write down the steps.
-8. Breach runbook, notification templates and Azure Monitor alerts.
+The code side of each item is done; the table in [security-and-dpdp.md](security-and-dpdp.md) says what each still needs and from whom. In short:
+
+1. SMS sign-in: Krish registers on DLT and with MSG91 ([sms-sign-in.md](sms-sign-in.md)); the key goes into Key Vault.
+2. Own web address: buy the domain, add two DNS records per address ([custom-domain.md](custom-domain.md)).
+3. Data processing agreement ([data-processing-agreement.md](data-processing-agreement.md)) and the residents' privacy notice: lawyer.
+4. Tamil: a native speaker reads the screens ([tamil-review.md](tamil-review.md)).
+5. Penetration test by an outside firm on a staging copy ([pentest-scope.md](pentest-scope.md)).
+6. Restore drill: read the first run in GitHub Actions and note it in [restore-drill.md](restore-drill.md).
+7. Breach runbook, notices and Azure Monitor alerts.
+8. Production installation (`modules/pragati`) when the first client signs, with the Azure owner present.
 9. Decide whether the repository stays public or moves to a company organisation.
 
-Start 1 and 4 first; they depend on others.
+Start 1 and 3 first; they wait on others.
 
 ## Working with Codex
 

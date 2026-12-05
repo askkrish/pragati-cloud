@@ -177,7 +177,7 @@ export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Se
         return { id: actor.personId, name: actor.name, phone: actor.phone, photo: p?.photo_file_id ?? null, language: p?.language ?? 'en' };
       })(),
       roles: actor.grants.map(g => ({ key: g.roleKey, name: g.roleName, scope: g.scopeName, shift: g.shiftName ?? null })),
-      permissions: actor.permissions(), homes, premises, committees: seats, waitingForMyVote: waiting?.n ?? 0,
+      permissions: actor.permissions(), wholeCommunity: actor.wholeCommunity(), homes, premises, committees: seats, waitingForMyVote: waiting?.n ?? 0,
       home: actor.home({ homes: homes.length > 0, premises: premises.length > 0 }), duty: actor.duty,
     };
   }));

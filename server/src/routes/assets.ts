@@ -4,19 +4,24 @@ import type { Actor } from '../actor.ts';
 import type { Runner, Services } from '../app.ts';
 import { many, one, type Tx } from '../db.ts';
 import { fail, forbidden, notFound } from '../errors.ts';
+import { CONTRACT_AREA } from '../services/plan.ts';
 import { IN_SCOPE, manages, nodeRef, PLACE, sees, seeScopes } from '../services/operations.ts';
 import { localNow } from '../services/schedule.ts';
 import { date, idParam, optText, rupeesToPaise, text, uuid, z } from './z.ts';
 
-const ASSET_KINDS = ['lift', 'generator', 'pump', 'transformer', 'electrical', 'water_treatment', 'sewage_treatment', 'fire_safety', 'cctv',
+export const ASSET_KINDS = ['lift', 'generator', 'pump', 'transformer', 'electrical', 'water_treatment', 'sewage_treatment', 'fire_safety', 'cctv',
   'access_control', 'pool', 'hvac', 'solar', 'gym', 'garden', 'vehicle', 'other'] as const;
-const CONTRACT_KINDS = ['amc', 'warranty', 'insurance', 'licence', 'inspection', 'other'] as const;
+export const CONTRACT_KINDS = ['amc', 'warranty', 'insurance', 'licence', 'inspection', 'other'] as const;
 
 async function today(tx: Tx) {
   return localNow((await one(tx, `select timezone from app.tenants`))!.timezone).day;
 }
 
+// Each renewal shows the committee area it belongs to and that area's owner, who is reminded of it.
 const CONTRACT_SQL = `select c.*, ${PLACE()} as place, n.ancestor_ids, a.name as asset, a.ref as asset_ref,
+    (select json_build_object('id', ar.id, 'number', ar.number, 'name', ar.name, 'ownerId', ar.owner_person_id, 'owner', op.full_name)
+       from app.areas ar left join app.people op on op.tenant_id = ar.tenant_id and op.id = ar.owner_person_id
+      where ar.id = ${CONTRACT_AREA()}) as area,
     (c.ends_on - $1::date) as days_left,
     case when c.renewed_by is not null then 'renewed' when c.ends_on < $1::date then 'overdue'
          when c.ends_on <= $1::date + c.remind_days then 'due' else 'active' end as state
@@ -155,12 +160,15 @@ export async function assetRoutes(app: FastifyInstance, run: Runner, _svc: Servi
 
   // Renewals due within the next days, and any overdue ones.
   app.get('/api/renewals', async req => run.auth(req, async ({ tx, actor }) => {
-    const q = z.object({ within: z.coerce.number().int().min(0).max(3650).default(90) }).parse(req.query);
+    const q = z.object({ within: z.coerce.number().int().min(0).max(3650).default(90), mine: z.coerce.boolean().default(false) }).parse(req.query);
     const scopes = seeScopes(actor);
     if (scopes !== null && !scopes.length) forbidden();
     const day = await today(tx);
-    return many(tx, `${CONTRACT_SQL} where c.renewed_by is null and c.archived_at is null and ${IN_SCOPE(2)} and c.ends_on <= $1::date + $3::int
+    const rows = await many(tx, `${CONTRACT_SQL} where c.renewed_by is null and c.archived_at is null and ${IN_SCOPE(2)} and c.ends_on <= $1::date + $3::int
       order by c.ends_on`, [day, scopes, q.within]);
+    // The owner of the area a renewal belongs to sees it as theirs, so it reaches someone by name.
+    const marked = rows.map(r => ({ ...r, mine: !!r.area && r.area.ownerId === actor.personId }));
+    return q.mine ? marked.filter(r => r.mine) : marked;
   }));
 
   const contractBody = z.object({ assetId: uuid.nullable().optional(), nodeId: uuid.optional(), kind: z.enum(CONTRACT_KINDS), title: text(160),
