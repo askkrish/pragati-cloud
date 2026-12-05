@@ -10,10 +10,12 @@ A backup is only worth something if it can be brought back. The drill restores t
 2. Runs `scripts/restore-check.ts` once inside that network, as a one-off run of the database job with the job's own secrets. The check reads both databases and writes to neither:
    - the same migrations as live;
    - every community table still has row-level security switched on and forced (the one deliberate exception, `tenant_domains`, as in `test/isolation.test.ts`);
-   - the audit trail matches live, community by community, up to the restore time, and nothing from after it;
-   - each community's people, homes, jobs, journals, approvals and files up to the restore time are all there;
+   - the audit trail matches live, community by community, up to the restore point, and nothing from after it;
+   - each community's people, homes, jobs, journals, approvals and files written before the restore point are all there;
    - the app's own login works on the copy, sees nothing with no community chosen, and sees one community's people once it is chosen.
 3. Deletes every `-drill-` server in the resource group, whether the check passed or not.
+
+"Before the restore point" goes by the database's own transaction ids, not by dates in the rows: the copy's newest row marks the point, and every live row with an older id must be in the copy. Dates mislead here, because the demo seed writes rows dated days back and a deploy can add a migration after the restore point; the first drill failed on exactly that.
 
 The run's log ends with how long the restore took and the check's result. Cost: one Burstable B1ms server for under an hour, a few rupees.
 
@@ -31,4 +33,4 @@ The same steps work for a production installation with its own resource group an
 
 | Date | Restore time | Took | Result | Notes |
 | --- | --- | --- | --- | --- |
-| (first run after this is merged) | | | | |
+| 5 Dec 2026 | 07:42 UTC | 9 min | Restore worked; check failed | The check compared by dates and with migrations applied after the restore point (16 live, 15 in the copy; 3 seeded jobs dated 8 days back). The copy was right. Check changed to go by transaction ids |
