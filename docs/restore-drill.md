@@ -33,4 +33,5 @@ The same steps work for a production installation with its own resource group an
 
 | Date | Restore time | Took | Result | Notes |
 | --- | --- | --- | --- | --- |
+| 5 Dec 2026 | 08:02 UTC | 8 min | Passed | Migrations as live at that point (15; the 16th applied after it), 76 community tables fenced, 100 audit events as live, 4 communities with 8,692 records, the app's login fenced. Temporary server deleted |
 | 5 Dec 2026 | 07:42 UTC | 9 min | Restore worked; check failed | The check compared by dates and with migrations applied after the restore point (16 live, 15 in the copy; 3 seeded jobs dated 8 days back). The copy was right. Check changed to go by transaction ids |
