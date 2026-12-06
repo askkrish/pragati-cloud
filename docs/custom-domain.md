@@ -35,3 +35,7 @@ The Terraform is ready: the pilot module binds any address listed in `custom_hos
 ## For a client's own address
 
 A client that wants `pragati.theirassociation.in` adds the same two records on its own domain; we add the address to `custom_hostnames` (pilot) or `community_domains` (production) and to the community's domains with `scripts/platform.ts`.
+
+## The short address for the pilot (until a domain is bought)
+
+The pilot also answers at **https://mpb-pragati.vercel.app**: a Vercel project (`mpb-pragati`, in Krish's Vercel account) that holds only `infra/vercel/vercel.json`, which passes every request on to the pilot's Azure address. The root needs its own rule (`/`), as `/:path*` does not match it. Sign-in, the demo chooser and every screen work through it; it opens Riverside Commons, as the Azure address does. Messages from the pilot link through it (`PRAGATI_PUBLIC_URL`). The sign-in limit per address is raised on the pilot (`PRAGATI_AUTH_RATE`), because everyone reaching it this way arrives from Vercel's addresses. To change it, deploy that one file to the project again. When a real domain is bought, follow the steps above and retire the Vercel project.

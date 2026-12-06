@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/", "destination": "https://ca-pragati-pilot-web.gentlehill-90531a97.southindia.azurecontainerapps.io/" },
+    { "source": "/:path*", "destination": "https://ca-pragati-pilot-web.gentlehill-90531a97.southindia.azurecontainerapps.io/:path*" }
+  ]
+}
