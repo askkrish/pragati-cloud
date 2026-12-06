@@ -240,3 +240,10 @@ test('demo communities allow many sign-in codes per number (everyone tries the s
   for (let i = 0; i < 4; i++) real.push((await start(C.host, '+919000910003')).status);
   assert.deepEqual(real, [200, 200, 200, 429]);
 });
+
+test('the page itself is never cached, so a deploy reaches everyone at once', async (t) => {
+  const r = await h.client(C.host).get('/');
+  if (r.status !== 200) return t.skip('the web app is not built (run npm run build first)');
+  assert.equal(r.raw.headers['cache-control'], 'no-store');
+  assert.equal((await h.client(C.host).get('/notices')).raw.headers['cache-control'], 'no-store');
+});

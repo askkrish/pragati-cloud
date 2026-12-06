@@ -235,8 +235,11 @@ export async function buildApp(services: Partial<Services> & { pool: pg.Pool }) 
   const webDir = join(process.cwd(), config.webDir);
   if (existsSync(join(webDir, 'index.html'))) {
     await app.register(fastifyStatic, { root: webDir, index: false, wildcard: false, maxAge: '1h' });
+    // The page itself is never cached (by browsers or by a proxy such as the short address), so a
+    // deploy reaches everyone at once and nobody is left with a page whose scripts are gone.
+    // sendFile would otherwise set the plugin's own one-hour cache header over this one.
     const sendIndex = (_req: FastifyRequest, reply: FastifyReply) =>
-      reply.header('cache-control', 'no-store').sendFile('index.html', webDir);
+      reply.header('cache-control', 'no-store').sendFile('index.html', webDir, { cacheControl: false });
     app.get('/', sendIndex);
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith('/api/') || req.method !== 'GET') return reply.code(404).send({ error: 'Not found.', code: 'not_found' });

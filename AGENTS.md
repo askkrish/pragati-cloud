@@ -15,7 +15,7 @@ Status: a pilot on Azure with made-up demo data: the Riverside Commons campus ru
 | Install | `npm ci` |
 | Build (web, type check, server bundle) | `npm run build` |
 | Type check only | `npm run typecheck` |
-| Tests (168, against a fresh Postgres database the tests create) | `npm test` (set `TEST_ADMIN_URL=postgres://<admin>@localhost:5432/postgres` if needed) |
+| Tests (169, against a fresh Postgres database the tests create) | `npm test` (set `TEST_ADMIN_URL=postgres://<admin>@localhost:5432/postgres` if needed) |
 | Local database: roles, database, migrations | `npm run db:setup -- postgres://<admin>@localhost:5432/postgres pragati_dev` |
 | Apply new migrations | `DATABASE_URL_OWNER=... npm run db:migrate` |
 | Demo data | `node --env-file=.env --import tsx seed/samples.ts` |
