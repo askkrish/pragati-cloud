@@ -16,6 +16,7 @@ import { config } from './config.ts';
 import { one, withOperator, withTenant, type Tx } from './db.ts';
 import { AppError, fail, fromDatabase } from './errors.ts';
 import { registerRoutes } from './routes/index.ts';
+import { kick, takePending } from './services/messaging.ts';
 import { writeAudit, type RequestMeta } from './services/audit.ts';
 import { createStorage, type Storage } from './services/storage.ts';
 
@@ -168,6 +169,11 @@ export async function buildApp(services: Partial<Services> & { pool: pg.Pool }) 
     // a CORS pre-flight, which this API never grants.
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-pragati'] !== '1')
       return reply.code(403).send({ error: 'Request blocked.', code: 'csrf' });
+  });
+
+  // Messages queued by a request go out as soon as it has finished (its transaction committed).
+  app.addHook('onResponse', async req => {
+    if (req.tenant && takePending(req.tenant.id)) kick(svc.pool, req.tenant.id);
   });
 
   app.setErrorHandler((err, req, reply) => {

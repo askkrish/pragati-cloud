@@ -23,6 +23,7 @@ import { createStorage } from '../server/src/services/storage.ts';
 import { CAMPUS, seedCampus } from './campus.ts';
 import { seedCampusMoney } from './campus-money.ts';
 import { seedPlan } from './plan.ts';
+import { seedPastRequests, seedPersonaRequests, seedPolls, seedRatings } from './voice.ts';
 
 const appUrl = process.env.DATABASE_URL_APP ?? 'postgres://pragati_web:pragati-dev-only@localhost:5433/pragati_dev';
 const platformUrl = process.env.DATABASE_URL_PLATFORM ?? 'postgres://pragati_ops:pragati-dev-only@localhost:5433/pragati_dev';
@@ -356,6 +357,12 @@ await seedCampusMoney(pool, platform);
 for (const slug of [CAMPUS, 'maple-court']) {
   const t = (await platform.query(`select id from app.tenants where slug = $1 and is_demo`, [slug])).rows[0];
   if (t) await withTenant(pool, t.id, tx => seedPlan(tx, slug));
+}
+
+// Residents' ratings of finished requests, and the polls, in every demo community, kept current.
+for (const r of (await platform.query(`select id, slug from app.tenants where is_demo order by slug`)).rows) {
+  const [past, rated, polls] = await withTenant(pool, r.id, async tx => [await seedPastRequests(tx) + await seedPersonaRequests(tx), await seedRatings(tx), await seedPolls(tx)]);
+  if (past || rated || polls) console.log(`${r.slug}: ${past} past requests added, ${rated} requests rated, ${polls} polls made.`);
 }
 
 // Each demo community answers at <slug>.<base domain>, including those made before the domain was

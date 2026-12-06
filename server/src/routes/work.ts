@@ -6,6 +6,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { Actor } from '../actor.ts';
 import type { Runner, Services } from '../app.ts';
+import { requestHost } from '../app.ts';
+import { config } from '../config.ts';
 import { many, one, type Tx } from '../db.ts';
 import { fail, forbidden, notFound } from '../errors.ts';
 import * as engine from '../services/approvals.ts';
@@ -13,6 +15,7 @@ import { IN_SCOPE, manages, myHomes, nodeRef, personExists, PLACE, sees, seeScop
 import { localNow } from '../services/schedule.ts';
 import { jobClocks, RESPONDED_AT, siteSla } from '../services/sla.ts';
 import { safetyToTop, WORK_AREA } from '../services/plan.ts';
+import { linkBase, queueMessages } from '../services/messaging.ts';
 import { CATEGORIES } from './operations.ts';
 import { date, idParam, rupeesToPaise, text, uuid, z } from './z.ts';
 
@@ -95,7 +98,8 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
     };
     const rows = await many(tx, `select w.id, w.ref, w.kind, w.title, w.category, w.priority, w.status, w.due_on, w.created_at, w.safety,
         w.raised_by = $2 as mine_raised, ${PLACE()} as place, u.label as unit, ap.full_name as assignee, rp.full_name as raised_by,
-        (w.due_on < $3::date and w.status in ('new', 'open', 'in_progress', 'on_hold')) as overdue
+        (w.due_on < $3::date and w.status in ('new', 'open', 'in_progress', 'on_hold')) as overdue,
+        (select fb.rating from app.work_feedback fb where fb.tenant_id = w.tenant_id and fb.work_order_id = w.id) as rating
       from app.work_orders w join app.property_nodes n on n.tenant_id = w.tenant_id and n.id = w.node_id
       left join app.units u on u.tenant_id = w.tenant_id and u.id = w.unit_id
       left join app.people ap on ap.tenant_id = w.tenant_id and ap.id = w.assignee_person_id
@@ -135,6 +139,9 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
     const responded = (await one(tx, `select ${RESPONDED_AT()} as at from app.work_orders w where w.id = $1`, [w.id]))?.at ?? null;
     const clocks = ['request', 'incident'].includes(w.kind) && w.status !== 'cancelled'
       ? jobClocks(await siteSla(tx), { priority: w.priority, created_at: w.created_at, responded_at: responded, completed_at: w.completed_at, status: w.status }) : null;
+    // How the person who raised it rated the work: for them, staff and the committee.
+    const feedback = w.raised_by === actor.personId || staff || actor.canAnywhere('committees.view')
+      ? await one(tx, `select rating, comment, updated_at as at from app.work_feedback where work_order_id = $1`, [w.id]) : null;
     return {
       clocks, respondedAt: responded,
       id: w.id, ref: w.ref, kind: w.kind, title: w.title, details: w.details, category: w.category, priority: w.priority, status: w.status,
@@ -148,13 +155,15 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
       permit: w.permit_kind ? { granted: permit.granted, expired: !!permit.expired, latest: permit.latest, history: permit.history } : null,
       contract: staff ? contract : null,
       area: area ?? null, onList: onList ?? null, safety: w.safety, safetyAt: w.safety_at,
-      updates,
+      updates, feedback: feedback ?? null,
       // Contracted projects finish through the handover, not by marking them done.
       actions: { moves: moves(a).filter(m => !(m.to === 'done' && w.kind === 'project' && contract)), edit: a.manager, note: true, staffNote: staff,
         decidePermit: !!w.permit_kind && actor.can('permits.decide', a.node) && !['closed', 'cancelled'].includes(w.status),
         requestApproval: canPropose && !(w.approval_request_id && w.approval_status === 'pending') && OPEN.includes(w.status),
         flagSafety: !w.safety && OPEN.includes(w.status) && (actor.can('plan.request', a.node) || a.manager || (staff && actor.can('operations.update', a.node))),
-        changeArea: staff && (a.manager || actor.can('areas.manage', null) || actor.can('plan.steer', null)) },
+        changeArea: staff && (a.manager || actor.can('areas.manage', null) || actor.can('plan.steer', null)),
+        // The person who raised a request rates it once it is done, and can change the rating.
+        rate: w.kind === 'request' && w.raised_by === actor.personId && ['done', 'closed'].includes(w.status) },
     };
   }));
 
@@ -282,6 +291,10 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
     await tx.query(`insert into app.work_updates (work_order_id, person_id, kind, body, from_status, to_status) values ($1, $2, 'status', $3, $4, $5)`,
       [w.id, actor.personId, b.note, w.status, b.to]);
     await audit('work.status', 'work_order', w.id, `${w.ref}: ${STATUS_WORDS[w.status]} → ${STATUS_WORDS[b.to]}`, { note: b.note });
+    // The person who raised a request hears it is done, with a link to rate it.
+    if (b.to === 'done' && w.kind === 'request' && w.raised_by && w.raised_by !== actor.personId)
+      await queueMessages(tx, 'request_done', [{ personId: w.raised_by }],
+        [w.ref, w.title.slice(0, 60), `${linkBase(config.publicUrl, requestHost(req))}/work/orders/${w.id}`]);
     return { ok: true };
   }));
 

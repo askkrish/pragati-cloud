@@ -2,6 +2,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { Actor } from '../actor.ts';
 import type { Runner, Services } from '../app.ts';
+import { requestHost } from '../app.ts';
+import { config } from '../config.ts';
+import { linkBase, peopleFor, queueMessages } from '../services/messaging.ts';
+import { siteBrand } from './community.ts';
 import { many, one, type Tx } from '../db.ts';
 import { fail, forbidden, notFound } from '../errors.ts';
 import { balances, duesByUnit, financeToday } from '../services/ledger.ts';
@@ -44,7 +48,7 @@ function seesDocument(w: Who, d: any) {
     || (d.visibility === 'finance' && (w.finance || w.committee && d.category === 'audit'));
   return ok && reaches(w, node);
 }
-export { who as audienceOf, seesNotice, seesDocument };
+export { who as audienceOf, reaches, seesNotice, seesDocument };
 
 const NOTICE_SQL = `select n.*, s.ancestor_ids, s.name as place, p.full_name as by,
     (select count(*) from app.notice_reads r where r.notice_id = n.id)::int as reads
@@ -94,6 +98,12 @@ export async function noticeRoutes(app: FastifyInstance, run: Runner, _svc: Serv
       values ($1, $2, $3, $4, $5, $6, coalesce($7::timestamptz, now()), $8, $9, $10, $11) returning id`,
       [ref, b.title, b.body, b.category, b.audience, node?.id ?? null, b.publishAt ?? null, b.expiresOn ?? null, b.pinned, b.fileId ?? null, actor.personId]);
     await audit('notice.published', 'notice', n!.id, `${ref} ${b.publishAt ? 'scheduled' : 'published'}: ${b.title}`, { audience: b.audience, place: node?.name ?? null });
+    // Published now: the people it is for get a WhatsApp or SMS, when the community has switched that on.
+    if (!b.publishAt || Date.parse(b.publishAt) <= Date.now()) {
+      const community = (await siteBrand(tx)).siteName ?? 'Your community';
+      await queueMessages(tx, 'notice', await peopleFor(tx, b.audience, node?.id ?? null),
+        [community, b.title, `${linkBase(config.publicUrl, requestHost(req))}/notices`]);
+    }
     return { id: n!.id, ref };
   }));
 

@@ -18,6 +18,7 @@ import { PlaceView, UnitView } from './pages/Places.tsx';
 import { ApprovalList, ApprovalNew, ApprovalView } from './pages/Approvals.tsx';
 import { Committees, PeopleList, PersonView } from './pages/People.tsx';
 import { Activity, MoreMenu, Roles, Rules, SettingsPage } from './pages/Settings.tsx';
+import { IntegrationsPage } from './pages/Integrations.tsx';
 import { VendorList, VendorView } from './pages/Procurement.tsx';
 import { BankList, BankView, Billing, DuesList, MoneyHome, MoneySettings, MyDues, preparesVouchers, Reports, RunView, seesBooks, UnitStatement, Vouchers,
   VoucherView } from './pages/Money.tsx';
@@ -45,6 +46,8 @@ export type Me = { person: { id: string; name: string; phone: string; photo?: st
 const Ctx = createContext<{ community: Community; me: Me; refreshMe: () => void; refreshCommunity: () => void } | null>(null);
 export const useApp = () => useContext(Ctx)!;
 export const can = (me: Me, p: string) => me.permissions.includes(p);
+// Held for the whole community, not only for a block: for screens that list the whole community.
+export const canAll = (me: Me, p: string) => (me.wholeCommunity ?? me.permissions).includes(p);
 export const signOut = async () => { await api.post('/api/auth/signout'); location.href = '/'; };
 
 // The name on top: the operator that runs the site, with the site below; or the association's own
@@ -132,7 +135,7 @@ function tabsFor(me: Me, community: Community): { tabs: Tab[]; phoneTabs: Tab[] 
     notices,
     community.assistantOn ? { to: '/ask', label: t('Ask'), icon: Icon.ask, match: starts('/ask') } : null,
     can(me, 'property.view') ? { to: '/places', label: t('Places'), icon: Icon.plan, match: starts('/places', '/units') } : null,
-    can(me, 'people.view') ? { to: '/people', label: t('People'), icon: Icon.people, match: starts('/people', '/committees') } : null,
+    canAll(me, 'people.view') ? { to: '/people', label: t('People'), icon: Icon.people, match: starts('/people', '/committees') } : null,
     can(me, 'operations.view') || can(me, 'finance.view') ? { to: '/packs', label: t('Reports'), icon: Icon.report2, match: starts('/packs') } : null,
   ].filter(Boolean) as Tab[]);
   const more: Tab = { to: '/more', label: t('More'), icon: Icon.more, match: starts('/more', '/settings', '/account', '/help', '/search', '/overview') };
@@ -225,6 +228,7 @@ function Frame() {
   else if (path === '/settings/roles') page = <Roles />;
   else if (path === '/settings/rules') page = <Rules />;
   else if (path === '/settings/activity') page = <Activity />;
+  else if (path === '/settings/integrations') page = <IntegrationsPage />;
   else page = <><h1>Not found</h1><p><Link to="/">Go to {t('Home')}</Link></p></>;
 
   if (path.startsWith('/print/')) {

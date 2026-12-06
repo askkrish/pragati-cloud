@@ -166,9 +166,12 @@ test('the asset register tracks renewals, keeps the old record when renewed, and
   assert.deepEqual(asset.contracts.map((c: any) => [c.ref, c.state]), [[next.ref, 'active'], [amc.ref, 'renewed']]);
   const summary = ok(await C.admin.get('/api/ops/summary'));
   assert.equal(summary.renewals.overdue, 1);
-  // Staff without view cannot read the register.
+  // Staff who do the work can find an asset in the register (to report against it or scan its label),
+  // but not its contracts, costs or renewals.
   const { client: staff } = await personWithRole('Housekeeping', '+919000200020', 'staff');
-  ok(await staff.get('/api/assets'), 403);
+  assert.ok(ok(await staff.get('/api/assets')).some((a: any) => a.id === dg.id));
+  assert.deepEqual(ok(await staff.get(`/api/assets/${dg.id}`)).contracts, []);
+  ok(await staff.get('/api/renewals'), 403);
 });
 
 test('work photos: owners can add one to their request, and only the right people can download it', async () => {

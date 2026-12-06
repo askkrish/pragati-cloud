@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, rupees } from '../api.ts';
 import { LANG_NAMES, t } from '../i18n.ts';
-import { can, signOut, useApp } from '../main.tsx';
+import { can, canAll, signOut, useApp } from '../main.tsx';
 import { ErrorNote, Link, Loading, MODE_LABEL, PageHead, Sheet, useAction, useApi } from '../ui.tsx';
 import type { TreeNode } from './Home.tsx';
 
@@ -23,11 +23,12 @@ export function MoreMenu() {
     { to: '/records', label: 'Records library', meta: 'Bye-laws, minutes, accounts and other documents' },
     { to: '/packs', label: 'Report packs', meta: 'Daily summary, weekly pack, owners\' update, the monthly report and the AGM pack, to print or save as PDF' },
     can(me, 'property.view') && { to: '/places', label: t('Places'), meta: 'Blocks, homes and shared facilities' },
-    can(me, 'people.view') && { to: '/people', label: t('People'), meta: 'Owners, residents, staff and their access' },
-    can(me, 'committees.view') && { to: '/committees', label: t('Committees'), meta: 'Managing, block and phase committees' },
+    canAll(me, 'people.view') && { to: '/people', label: t('People'), meta: 'Owners, residents, staff and their access' },
+    canAll(me, 'committees.view') && { to: '/committees', label: t('Committees'), meta: 'Managing, block and phase committees' },
     can(me, 'settings.manage') && { to: '/settings', label: 'Platform name and look', meta: `${community.platformName}, colours, logo, languages` },
+    can(me, 'settings.manage') && { to: '/settings/integrations', label: t('Integrations'), meta: 'The assistant\'s Claude key, WhatsApp and SMS, and what sends a message' },
     (can(me, 'roles.manage') || can(me, 'members.manage')) && { to: '/settings/roles', label: 'Roles', meta: 'What each role can see and do' },
-    can(me, 'approval_rules.view') && { to: '/settings/rules', label: 'Approval rules', meta: 'Which committee decides, and how many must agree' },
+    canAll(me, 'approval_rules.view') && { to: '/settings/rules', label: 'Approval rules', meta: 'Which committee decides, and how many must agree' },
     can(me, 'audit.view') && { to: '/settings/activity', label: 'Activity', meta: 'Every change, who made it and when' },
     { to: '/help', label: 'Help and feedback', meta: 'How to use the platform, and a message to the platform team' },
   ].filter(Boolean) as { to: string; label: string; meta: string }[];
@@ -148,6 +149,7 @@ export function Rules() {
   const rules = useApi<any[]>('/api/approval-rules');
   const [edit, setEdit] = useState<any>(null);
   if (rules.loading && !rules.data) return <Loading />;
+  if (!rules.data) return <><PageHead title="Approval rules" crumbs={[{ to: '/more', label: t('More') }]} /><ErrorNote error={rules.error} /></>;
   const band = (r: any) => r.max_amount_paise ? (Number(r.min_amount_paise) ? `${rupees(r.min_amount_paise)} to ${rupees(r.max_amount_paise)}` : `Under ${rupees(r.max_amount_paise)}`)
     : Number(r.min_amount_paise) ? `${rupees(r.min_amount_paise)} and over` : 'Any amount';
   return <>

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.ts';
+import { aiKey } from '../services/ai.ts';
 import type { Runner, Services } from '../app.ts';
 import { clearTenantCache, DEMO_COOKIE, requestHost } from '../app.ts';
 import { onShift } from '../actor.ts';
@@ -70,9 +71,9 @@ export async function communityRoutes(app: FastifyInstance, run: Runner, svc: Se
         assistantName: 'Ask Pragathi', assistantOn: false, hasLogo: false, isDemo: o.is_demo, demoChooser: demo };
     }
     const t = req.tenant!;
-    const site = await run.open(req, tx => siteBrand(tx));
+    const site = await run.open(req, async tx => ({ ...await siteBrand(tx), aiKey: t.assistant_enabled && !!(await aiKey(tx)) }));
     return { kind: 'site', platformName: t.platform_name, brandName: t.brand_name, primaryColor: t.primary_color,
-      languages: t.languages, assistantName: t.assistant_name, assistantOn: !!config.ask.apiKey && t.assistant_enabled, hasLogo: !!t.logo_file_id,
+      languages: t.languages, assistantName: t.assistant_name, assistantOn: site.aiKey, hasLogo: !!t.logo_file_id,
       isDemo: t.is_demo, demoChooser: demo, siteName: site.siteName, operatorName: site.operator?.name ?? null,
       actionColor: site.operator?.action_color ?? null, defaultBackground: site.operator?.default_background ?? site.defaultBackground };
   });

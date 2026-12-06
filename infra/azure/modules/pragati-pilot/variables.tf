@@ -48,3 +48,9 @@ variable "custom_hostnames" {
   type        = list(string)
   default     = []
 }
+
+variable "public_url" {
+  description = "The short address people are given for the pilot (a pass-through to the app), used in links in WhatsApp and SMS messages."
+  type        = string
+  default     = ""
+}

@@ -331,6 +331,16 @@ resource "azurerm_container_app" "web" {
         name  = "PRAGATI_TRUST_PROXY_HOPS"
         value = "1"
       }
+      # The short address people are given (a pass-through to this app), used in links in messages.
+      env {
+        name  = "PRAGATI_PUBLIC_URL"
+        value = var.public_url
+      }
+      # Sign-in attempts a minute from one address: higher, as visitors through the short address share one.
+      env {
+        name  = "PRAGATI_AUTH_RATE"
+        value = "60"
+      }
       # Ask Pragathi: on only when a key is supplied.
       dynamic "env" {
         for_each = var.anthropic_api_key == "" ? [] : [1]

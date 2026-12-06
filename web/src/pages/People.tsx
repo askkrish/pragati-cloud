@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, phoneDisplay, shortDate } from '../api.ts';
 import { PhotoPicker } from './Account.tsx';
 import { t } from '../i18n.ts';
-import { can, useApp } from '../main.tsx';
+import { can, canAll, useApp } from '../main.tsx';
 import { ErrorNote, Initials, Link, Loading, PageHead, POSITION_LABEL, Sheet, useAction, useApi } from '../ui.tsx';
 import type { TreeNode } from './Home.tsx';
 
@@ -10,9 +10,9 @@ export function PeopleList() {
   const { me } = useApp();
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
-  const { data, loading, error, reload } = useApi(can(me, 'people.view') ? `/api/people?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}` : null);
-  if (!can(me, 'people.view')) return <><PageHead title={t('People')} /><p className="quiet">The people directory is for the committee and office.</p>
-    {can(me, 'committees.view') && <Link to="/committees">See the committees</Link>}</>;
+  const { data, loading, error, reload } = useApi(canAll(me, 'people.view') ? `/api/people?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}` : null);
+  if (!canAll(me, 'people.view')) return <><PageHead title={t('People')} /><p className="quiet">The people directory is for the managing committee and the office.</p>
+    {canAll(me, 'committees.view') && <Link to="/committees">See the committees</Link>}</>;
   return <>
     <PageHead title={t('People')}><div className="actions">
       <Link to="/committees" className="button">{t('Committees')}</Link>

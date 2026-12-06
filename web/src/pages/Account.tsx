@@ -4,7 +4,7 @@ import { api, phoneDisplay } from '../api.ts';
 import { setLang, t, useLang } from '../i18n.ts';
 import { signOut, useApp } from '../main.tsx';
 import { BACKGROUNDS, setBackground, setTextSize, useTheme } from '../theme.ts';
-import { ErrorNote, Initials, PageHead, useAction } from '../ui.tsx';
+import { ErrorNote, Initials, PageHead, useAction, useApi } from '../ui.tsx';
 import { TimeStrip } from './Homes.tsx';
 
 // Photos are made small and square on the phone before upload; this also drops the camera's
@@ -58,8 +58,25 @@ export function Account() {
         {{ en: 'English', ta: 'தமிழ்', hi: 'हिंदी' }[l] ?? l}</button>)}</div>
       <p className="quiet small">Voice entry listens in the language chosen here.</p>
     </section>
+    <MessagesChoice />
     <div className="actions"><button onClick={() => signOut()}>{t('Sign out')}</button></div>
   </>;
+}
+
+// Whether the community may send this person WhatsApp or SMS messages (visitors at the gate,
+// notices, finished requests, polls). Sign-in codes always go.
+function MessagesChoice() {
+  const { data, reload } = useApi<{ optOut: boolean }>('/api/me/messages');
+  const { busy, error, run } = useAction();
+  if (!data) return null;
+  return <section className="panel pad">
+    <h2>{t('WhatsApp and SMS')}</h2>
+    <label className="check"><input type="checkbox" checked={!data.optOut} disabled={busy}
+      onChange={e => run(async () => { await api.put('/api/me/messages', { optOut: !e.target.checked }); reload(); })} />
+      {t('Send me WhatsApp or SMS messages about visitors, notices, my requests and polls')}</label>
+    <p className="quiet small">{t('Sign-in codes are always sent. Everything else still shows in the app.')}</p>
+    <ErrorNote error={error} />
+  </section>;
 }
 
 // Background and text size apply on this phone or computer only. Until a person chooses, the site's

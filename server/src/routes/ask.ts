@@ -10,7 +10,7 @@ import { clearTenantCache, type Runner, type Services } from '../app.ts';
 import { config } from '../config.ts';
 import { many, one } from '../db.ts';
 import { getAs } from '../services/internal.ts';
-import { callClaude } from '../services/ai.ts';
+import { aiKey, callClaude } from '../services/ai.ts';
 import { fail } from '../errors.ts';
 import { z } from './z.ts';
 
@@ -150,12 +150,11 @@ export async function askRoutes(app: FastifyInstance, run: Runner, _svc: Service
       from app.ask_questions where created_at > date_trunc('month', now())`);
   }));
 
-  const enabled = (req: FastifyRequest) => !!config.ask.apiKey && !!req.tenant?.assistant_enabled;
-
   app.get('/api/ask/status', async req => run.auth(req, async ({ tx, actor }) => {
     const used = await one(tx, `select count(*) filter (where person_id = $1 and created_at > now() - interval '1 day')::int as today
       from app.ask_questions where created_at > now() - interval '1 day'`, [actor.personId]);
-    return { configured: !!config.ask.apiKey, enabled: !!req.tenant!.assistant_enabled, available: enabled(req),
+    const configured = !!(await aiKey(tx));
+    return { configured, enabled: !!req.tenant!.assistant_enabled, available: configured && !!req.tenant!.assistant_enabled,
       name: req.tenant!.assistant_name, remainingToday: Math.max(0, config.ask.perPersonPerDay - (used?.today ?? 0)),
       canSwitch: actor.canAnywhere('settings.manage') };
   }));
@@ -180,7 +179,6 @@ export async function askRoutes(app: FastifyInstance, run: Runner, _svc: Service
       // The last few questions and answers in this conversation, for follow-ups.
       earlier: z.array(z.object({ q: z.string().max(1000), a: z.string().max(4000) })).max(6).default([]),
     }).parse(req.body);
-    if (!config.ask.apiKey) fail(503, 'The assistant is not switched on for this platform yet.', 'assistant_off');
     if (!req.tenant?.assistant_enabled) fail(503, 'The assistant is not switched on for this community.', 'assistant_off');
 
     // A short transaction to check limits; the conversation with the AI runs outside any transaction.
@@ -191,7 +189,9 @@ export async function askRoutes(app: FastifyInstance, run: Runner, _svc: Service
       if ((used?.today ?? 0) >= config.ask.perPersonPerDay) fail(429, `You have asked ${config.ask.perPersonPerDay} questions today, which is the daily limit. Please try again tomorrow.`, 'ask_limit');
       if ((used?.month ?? 0) >= config.ask.perCommunityPerMonth) fail(429, 'The community has reached its monthly limit of questions. It starts again next month.', 'ask_limit');
       const today = (await one(tx, `select to_char(now() at time zone t.timezone, 'FMDD Mon YYYY (Dy)') as d from app.tenants t`))!.d;
-      return { personId: actor.personId, name: actor.name, today };
+      const key = await aiKey(tx);
+      if (!key) fail(503, 'The assistant is not switched on yet: add the Claude key under Settings, Integrations.', 'assistant_off');
+      return { personId: actor.personId, name: actor.name, today, key };
     });
 
     const messages: any[] = [];
@@ -205,7 +205,7 @@ export async function askRoutes(app: FastifyInstance, run: Runner, _svc: Service
     try {
       for (let round = 0; round < 7; round++) {
         const last = round === 6;
-        const r = await callClaude({ model: config.ask.model, max_tokens: 1200, system, messages, ...(last ? {} : { tools }) });
+        const r = await callClaude({ model: config.ask.model, max_tokens: 1200, system, messages, ...(last ? {} : { tools }) }, who.key);
         inTok += (r.usage?.input_tokens ?? 0) + (r.usage?.cache_read_input_tokens ?? 0) + (r.usage?.cache_creation_input_tokens ?? 0);
         outTok += r.usage?.output_tokens ?? 0;
         const calls = (r.content ?? []).filter((c: any) => c.type === 'tool_use');

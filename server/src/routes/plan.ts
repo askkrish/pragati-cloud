@@ -8,6 +8,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { Actor } from '../actor.ts';
 import type { Runner, Services } from '../app.ts';
+import { requestHost } from '../app.ts';
+import { config } from '../config.ts';
+import { linkBase, queueMessages } from '../services/messaging.ts';
 import { many, one, type Tx } from '../db.ts';
 import { fail, forbidden, notFound } from '../errors.ts';
 import { manages, nodeRef } from '../services/operations.ts';
@@ -289,6 +292,12 @@ export async function planRoutes(app: FastifyInstance, run: Runner, _svc: Servic
       returning id, revisions`, [day, b.note, JSON.stringify(summary), actor.personId]))!;
     await audit('daily_update.posted', 'daily_update', u.id, `Daily update for ${day} ${u.revisions ? 'revised' : 'posted'}`,
       { done: summary.done.length, raised: summary.raised.length });
+    // The committee hears the day's update is in (the first time it is posted each day).
+    if (!u.revisions) {
+      const committee = (await plan.holders(tx, ['plan.request', 'plan.steer'])).filter(p => p.id !== actor.personId);
+      await queueMessages(tx, 'daily_update', committee.map(p => ({ personId: p.id })),
+        [(await siteBrand(tx)).siteName ?? 'the site', day, `${linkBase(config.publicUrl, requestHost(req))}/list`]);
+    }
     return { id: u.id, day, revisions: u.revisions };
   }));
 

@@ -7,6 +7,7 @@ import { ErrorNote, Link, Loading, navigate, PageHead, Sheet, useAction, useApi 
 import type { TreeNode } from './Home.tsx';
 import { CATEGORY } from './labels.ts';
 import { MeasureList, monthWords, pctText, TrendTable } from './Scorecard.tsx';
+import { PollsSection } from './Polls.tsx';
 
 const NCAT: Record<string, string> = { general: 'General', maintenance: 'Maintenance', meeting: 'Meeting', finance: 'Finance', security: 'Security', event: 'Event',
   emergency: 'Emergency' };
@@ -25,6 +26,7 @@ export function NoticeBoard() {
   return <>
     <PageHead title={t('Notices')}>{publishes(me) && <button className="primary" onClick={() => setAdd(true)}>New notice</button>}</PageHead>
     <ErrorNote error={error} />
+    <PollsSection />
     {loading && !data ? <Loading /> : <div className="rows">{data?.length ? data.map(n => <Link key={n.id} to={`/notices/${n.id}`} className={`row notice ${n.read ? '' : 'unread'}`}>
       <span><span className="title">{n.pinned && <span className="pin" aria-label="Pinned">📌 </span>}{n.title}</span><br />
         <span className="meta">{NCAT[n.category]}{n.audience !== 'everyone' ? `, for ${AUD[n.audience].toLowerCase()}` : ''}{n.place ? `, ${n.place}` : ''}. {n.by}</span></span>

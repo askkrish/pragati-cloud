@@ -7,7 +7,7 @@ import type { Runner, Services } from '../app.ts';
 import { config } from '../config.ts';
 import { many, one } from '../db.ts';
 import { AppError, fail, forbidden } from '../errors.ts';
-import { READERS, readDocument, type ReadKind } from '../services/ai.ts';
+import { aiKey, READERS, readDocument, type ReadKind } from '../services/ai.ts';
 import { CHECK_INPUT, recordCheck } from './operations.ts';
 import { ZodError } from 'zod';
 import { date, uuid, z } from './z.ts';
@@ -23,14 +23,14 @@ const may = (actor: any, kind: ReadKind) => ({
 })[kind];
 
 export async function readingRoutes(app: FastifyInstance, run: Runner, svc: Services) {
-  const available = (req: FastifyRequest) => !!config.ask.apiKey && !!req.tenant?.assistant_enabled;
-
-  app.get('/api/read/status', async req => run.auth(req, async () => ({ available: available(req) })));
+  app.get('/api/read/status', async req => run.auth(req, async ({ tx }) => ({ available: !!req.tenant?.assistant_enabled && !!(await aiKey(tx)) })));
 
   app.post('/api/read', async req => {
     const b = z.object({ kind: z.enum(['quotation', 'invoice', 'register']), fileId: uuid }).parse(req.body);
-    if (!available(req)) fail(503, 'Reading documents needs the assistant, which is not switched on for this community.', 'assistant_off');
+    if (!req.tenant?.assistant_enabled) fail(503, 'Reading documents needs the assistant, which is not switched on for this community.', 'assistant_off');
     const job = await run.auth(req, async ({ tx, actor }) => {
+      const key = await aiKey(tx);
+      if (!key) fail(503, 'Reading documents needs the assistant, which is not switched on for this community.', 'assistant_off');
       if (!may(actor, b.kind)) forbidden();
       const f = await one(tx, `select id, storage_key, content_type, size_bytes from app.files where id = $1 and purpose = $2 and uploaded_by = $3`,
         [b.fileId, READERS[b.kind].purpose, actor.personId]);
@@ -43,11 +43,11 @@ export async function readingRoutes(app: FastifyInstance, run: Runner, svc: Serv
             + (select count(*) from app.ask_questions where created_at > date_trunc('month', now())))::int as month`, [actor.personId]);
       if (used!.today >= PER_PERSON_PER_DAY) fail(429, `You have had ${PER_PERSON_PER_DAY} documents read today, which is the daily limit.`, 'ask_limit');
       if (used!.month >= config.ask.perCommunityPerMonth) fail(429, 'The community has reached its monthly limit for the assistant. It starts again next month.', 'ask_limit');
-      return { personId: actor.personId, file: f };
+      return { personId: actor.personId, file: f, key };
     });
     const bytes = await svc.storage.get(job.file.storage_key);
     let out: Awaited<ReturnType<typeof readDocument>> | null = null, error: string | null = null;
-    try { out = await readDocument(b.kind, bytes, job.file.content_type, MODEL()); }
+    try { out = await readDocument(b.kind, bytes, job.file.content_type, MODEL(), job.key); }
     catch (e) { error = (e as Error).message; req.log.warn({ err: error }, 'document read failed'); }
     await run.auth(req, ({ tx }) => tx.query(`insert into app.document_reads (person_id, kind, file_id, model, input_tokens, output_tokens, error)
       values ($1, $2, $3, $4, $5, $6, $7)`, [job.personId, b.kind, b.fileId, MODEL(), out?.tokens.input ?? 0, out?.tokens.output ?? 0, error]));

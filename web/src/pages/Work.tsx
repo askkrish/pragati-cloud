@@ -206,6 +206,8 @@ function WorkRows({ rows, empty }: { rows: any[]; empty: string }) {
       <span className="meta">{w.ref}, {KIND[w.kind]}. {w.unit ? `${w.unit}, ` : ''}{w.place}{w.assignee ? `. ${w.assignee}` : ''}</span></span>
     <span className="side">{['urgent', 'high'].includes(w.priority) && <span className={`tag pri-${w.priority}`}>{PRIORITY[w.priority]}</span>}{' '}
       <span className={`tag w-${w.status}`}>{WORK_STATUS[w.status]}</span><br />
+      {w.mine_raised && w.kind === 'request' && ['done', 'closed'].includes(w.status) && (w.rating ? <><Stars value={w.rating} size="s" /><br /></>
+        : <><span className="tag rate-me">{t('Rate it')}</span><br /></>)}
       <span className={w.overdue ? 'stop' : 'quiet'}>{w.due_on ? `${w.overdue ? 'Overdue, was due' : 'Due'} ${shortDate(w.due_on)}` : shortDate(w.created_at)}</span></span>
   </Link>) : <p className="empty">{empty}</p>}</div>;
 }
@@ -262,6 +264,7 @@ export function WorkOrderView({ id }: { id: string }) {
     <Sheet open={listSheet === 'safety'} onClose={() => setListSheet('')} title={t('Flag as safety')}>
       {listSheet === 'safety' && <SafetyForm workId={id} onDone={() => { setListSheet(''); reload(); }} />}</Sheet>
     <ErrorNote error={act.error} />
+    {(w.actions.rate || w.feedback) && <RateWork id={id} feedback={w.feedback} canRate={w.actions.rate} onDone={reload} />}
     {w.permit && <Permit w={w} onChange={reload} />}
     {staffView && seesProcurement(me) && <Quotations workId={id} onChange={reload} />}
     {(w.kind === 'project' || w.contract) && <Delivery workId={id} onChange={reload} />}
@@ -283,6 +286,39 @@ export function WorkOrderView({ id }: { id: string }) {
     </Sheet>
     {edit && <EditWork w={w} onClose={() => setEdit(false)} onDone={() => { setEdit(false); reload(); }} />}
   </>;
+}
+
+// The person who raised a request says how it went, once it is done: one to five stars and a word.
+export const STAR_WORDS = ['', 'Poor', 'Not good', 'All right', 'Good', 'Very good'];
+export function Stars({ value, size = 'm' }: { value: number; size?: 's' | 'm' }) {
+  const n = Math.round(value);
+  return <span className={`stars stars-${size}`} role="img" aria-label={tf('{n} of 5', { n: value })}>
+    {[1, 2, 3, 4, 5].map(i => <span key={i} aria-hidden="true" className={i <= n ? 'on' : ''}>★</span>)}</span>;
+}
+function RateWork({ id, feedback, canRate, onDone }: { id: string; feedback: any; canRate: boolean; onDone: () => void }) {
+  const [rating, setRating] = useState<number>(feedback?.rating ?? 0);
+  const [comment, setComment] = useState<string>(feedback?.comment ?? '');
+  const [editing, setEditing] = useState(!feedback);
+  const { busy, error, run } = useAction();
+  if (!canRate || !editing) return <section className="panel pad rate-card">
+    <h2>{canRate ? t('Your rating') : t('How the resident rated it')}</h2>
+    <p><Stars value={feedback.rating} /> <b>{t(STAR_WORDS[feedback.rating])}</b></p>
+    {feedback.comment && <p className="quiet">“{feedback.comment}”</p>}
+    {canRate && <button className="link-button" onClick={() => setEditing(true)}>{t('Change your rating')}</button>}
+  </section>;
+  return <section className="panel pad rate-card">
+    <h2>{t('How did we do?')}</h2>
+    <div className="star-pick" role="radiogroup" aria-label={t('Your rating')}>
+      {[1, 2, 3, 4, 5].map(i => <button key={i} type="button" role="radio" aria-checked={rating === i} aria-label={`${i}: ${t(STAR_WORDS[i])}`}
+        className={i <= rating ? 'on' : ''} onClick={() => setRating(i)}>★</button>)}
+      <span className="quiet">{rating ? t(STAR_WORDS[rating]) : t('Tap a star')}</span>
+    </div>
+    <label className="field">{t('Anything to add (optional)')}<textarea maxLength={500} value={comment} onChange={e => setComment(e.target.value)}
+      placeholder={t('What went well, or what could be better')} /></label>
+    <ErrorNote error={error} />
+    <div className="actions"><button className="primary" disabled={busy || !rating} onClick={() => run(async () => {
+      await api.post(`/api/work/${id}/rating`, { rating, comment }); setEditing(false); onDone(); })}>{t('Send rating')}</button></div>
+  </section>;
 }
 
 // One path for every job: raised, assigned, done with proof, checked and closed, with both clocks.
@@ -639,7 +675,7 @@ function RoutineForm({ existing, onDone }: { existing?: any; onDone: (id: string
 export function AssetList() {
   const { me } = useApp();
   const assets = useApi<any[]>('/api/assets');
-  const due = useApi<any[]>('/api/renewals?within=60');
+  const due = useApi<any[]>(seesAll(me) ? '/api/renewals?within=60' : null);
   const [sheet, setSheet] = useState(false);
   const byPlace = useMemo(() => {
     const m = new Map<string, any[]>();
@@ -647,14 +683,14 @@ export function AssetList() {
     return [...m.entries()];
   }, [assets.data]);
   return <>
-    <PageHead title="Assets and renewals">{can(me, 'operations.manage') && <div className="actions">
+    <PageHead title={seesAll(me) ? 'Assets and renewals' : 'Assets'}>{can(me, 'operations.manage') && <div className="actions">
       <Link to="/work/assets/new" className="button primary">Add an asset</Link>
       <button onClick={() => setSheet(true)}>Add a renewal</button></div>}</PageHead>
     <WorkTabs />
-    <section>
+    {seesAll(me) && <section>
       <header><h2>Renewals due</h2><span className="quiet">Overdue, and due in the next 60 days</span></header>
       {due.loading && !due.data ? <Loading /> : <RenewalRows rows={due.data ?? []} onChange={() => { due.reload(); assets.reload(); }} />}
-    </section>
+    </section>}
     <section>
       <header><h2>Register</h2></header>
       <ErrorNote error={assets.error} />

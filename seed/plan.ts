@@ -132,6 +132,19 @@ export async function seedPlan(tx: Tx, slug: string) {
     }
   }
 
+  // ---------- the list follows re-raised demo jobs ----------
+  // The campus raises its demo jobs again when their clocks run out and withdraws the stale copy
+  // (campus.ts); the list moves to the new copy, so it never shows a withdrawn job.
+  if (cycle) {
+    const stale = await many(tx, `select i.id, w.title from app.plan_items i join app.work_orders w on w.tenant_id = i.tenant_id and w.id = i.work_order_id
+      where i.cycle_id = $1 and w.status = 'cancelled'`, [cycle.id]);
+    for (const x of stale) {
+      const fresh = await one(tx, `select w.id from app.work_orders w where w.title = $1 and w.status not in ('closed', 'cancelled')
+        and not exists (select 1 from app.plan_items i where i.cycle_id = $2 and i.work_order_id = w.id) order by w.created_at desc limit 1`, [x.title, cycle.id]);
+      if (fresh) await tx.query(`update app.plan_items set work_order_id = $2 where id = $1`, [x.id, fresh.id]);
+    }
+  }
+
   // ---------- the last week of daily updates, with who read them ----------
   if (manager) {
     const readers = committee.slice(0, READERS);

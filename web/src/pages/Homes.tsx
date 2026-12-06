@@ -3,6 +3,8 @@
 // The time strip is the signature: every job carries a thin bar that fills as its clock runs, green,
 // then amber with under a quarter of the time left, then red once past it.
 import type { ReactNode } from 'react';
+import { OpenPolls } from './Polls.tsx';
+import { Stars } from './Work.tsx';
 import { rupees } from '../api.ts';
 import { t, tf } from '../i18n.ts';
 import { can, type Home, useApp } from '../main.tsx';
@@ -66,7 +68,8 @@ export function JobCard({ item, compact = false }: { item: NowItem; compact?: bo
       <span className="job-top">
         <span className="job-title">{item.title}</span>
         {clock && <span className={`job-left t-${clock.state}`}>{respond && clock.state !== 'late' ? `${span(clock.minutesLeft)} to respond` : timeWords(clock)}</span>}
-        {!clock && item.type !== 'approval' && <span className="job-left">{t(STATUS[item.status] ?? item.status)}</span>}
+        {!clock && item.type !== 'approval' && (item.needs?.rateMe ? <span className="tag rate-me">{t('Rate it')}</span>
+          : <span className="job-left">{t(STATUS[item.status] ?? item.status)}</span>)}
       </span>
       <span className="job-meta">{item.ref ? `${item.ref} · ` : ''}{meta}</span>
     </span>
@@ -283,6 +286,7 @@ function SiteHome() {
     {n.plan && <PlanHomePanel plan={n.plan} />}
     {n.scorecard && <section className="group"><header><h2>{t('Last 30 days')}</h2><Link to="/scorecard">{t('Monthly scorecard')}</Link></header>
       <ScoreKpis s={n.scorecard} /></section>}
+    <ResidentsSay />
     {(n.gate || n.roster) && <div className="kpis">
       {n.roster && <Kpi label={t('Staff in now')} value={n.roster.people.filter(p => ['present', 'late'].includes(p.state)).length}
         note={`${n.roster.people.filter(p => p.state === 'missing').length} ${t('not checked in')} · ${n.roster.people.filter(p => p.state === 'leave').length} ${t('on leave')}`}
@@ -338,12 +342,33 @@ function DecisionsHome() {
         <span className="actions"><Link to="/scorecard">{t('Monthly scorecard')}</Link><Link to="/packs">{t('Reports')}</Link></span></header>
       <ScoreKpis s={n.scorecard} />
     </section>}
+    <ResidentsSay />
     <Group title={t('Notices')} link={{ to: '/notices', label: t('All notices') }} empty="No notices.">
       {(notices.data ?? []).map(x => <Link key={x.id} to={`/notices/${x.id}`} className="row-card"><span className="job-title">{x.title}</span>
         <span className="job-meta">{new Date(x.publish_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span></Link>)}
     </Group>
     <p><Link to="/overview">{t('The community at a glance')}</Link></p>
   </>;
+}
+
+// How residents rated the requests finished in the last 30 days, and what the latest ones said.
+function ResidentsSay() {
+  const { data } = useApi<any>('/api/ratings?days=30');
+  if (!data || !data.count) return null;
+  const low = data.recent.filter((r: any) => r.rating <= 2).slice(0, 1);
+  const shown = [...low, ...data.recent.filter((r: any) => r.comment && !low.includes(r))].slice(0, 2);
+  return <section className="group">
+    <header><h2>{t('What residents say')}</h2><span className="quiet">{t('Last 30 days')}</span></header>
+    <div className="kpis">
+      <Kpi label={t('Average rating')} value={<>{data.average.toFixed(1)} <Stars value={data.average} size="s" /></>}
+        note={tf('{n} ratings of {m} finished requests', { n: data.count, m: data.finishedRequests })} tone={data.average < 3.5 ? 'risk' : undefined} />
+      <Kpi label={t('Happy (4 or 5 stars)')} value={`${Math.round(data.happy * 100 / data.count)}%`}
+        note={data.unhappy ? tf('{n} unhappy (1 or 2 stars)', { n: data.unhappy }) : t('Nobody unhappy')} tone={data.unhappy ? 'risk' : undefined} />
+    </div>
+    {shown.length > 0 && <div className="cards">{shown.map((r: any) => <Link key={r.workOrderId} to={`/work/orders/${r.workOrderId}`} className="row-card">
+      <span className="job-title"><Stars value={r.rating} size="s" /> {r.comment || r.title}</span>
+      <span className="job-meta">{r.ref} · {r.title} · {r.by}</span></Link>)}</div>}
+  </section>;
 }
 
 function MoneyHomeFor() {
@@ -374,6 +399,7 @@ function ResidentHome({ premises = false }: { premises?: boolean }) {
       <Link to="/dues" className="band-button light">{Icon.money}<span>{due > 0 ? `${rupees(due)} ${t('due')}` : t('Nothing due')}</span></Link>
     </Band>
     <VisitorsCard v={n.visitors} onChange={reload} premises={premises} />
+    <OpenPolls />
     {n.items.filter(i => i.type === 'approval').length > 0 && <Group title={t('Waiting for your vote')}>
       {n.items.filter(i => i.type === 'approval').map(v => <JobCard key={v.id} item={v} />)}</Group>}
     <Group title={t('Your requests')} link={{ to: '/requests', label: t('All requests') }} empty="No open requests. Raise one when something needs fixing.">

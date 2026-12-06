@@ -7,6 +7,9 @@ import { randomInt } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { Actor } from '../actor.ts';
 import type { Runner, Services } from '../app.ts';
+import { requestHost } from '../app.ts';
+import { config } from '../config.ts';
+import { linkBase, queueMessages } from '../services/messaging.ts';
 import { normalisePhone } from '../auth/crypto.ts';
 import { many, one, type Tx } from '../db.ts';
 import { fail, forbidden, notFound } from '../errors.ts';
@@ -134,6 +137,12 @@ export async function gateRoutes(app: FastifyInstance, run: Runner, _svc: Servic
         values ($1, $2, $3, $4, $5, $6, $7, $8, 'waiting', $9) returning id`,
         [ref, b.unitId, b.kind, b.visitorName, b.visitorPhone, b.vehicleNo, b.company, b.purpose, actor.personId]);
       await audit('gate.asked', 'gate_entry', entry!.id, `${ref}: ${KIND_WORDS[b.kind]} waiting for the unit's answer`);
+      // The people of the home get a WhatsApp or SMS, when the community has switched that on.
+      const home = (await one(tx, `select label from app.units where id = $1`, [b.unitId]))!.label;
+      const people = await many(tx, `select person_id from app.occupancies where unit_id = $1 and ends_on is null
+        union select person_id from app.ownerships where unit_id = $1 and ends_on is null`, [b.unitId]);
+      await queueMessages(tx, 'visitor_waiting', people.map(p => ({ personId: p.person_id })),
+        [b.visitorName ?? b.company ?? 'A visitor', home, `${linkBase(config.publicUrl, requestHost(req))}/visitors`]);
     } else {
       // For the site itself: a vendor or service visit the guard lets in.
       if (!['vendor', 'service', 'delivery'].includes(b.kind)) fail(400, 'Choose the home or office the visitor is for.', 'invalid');

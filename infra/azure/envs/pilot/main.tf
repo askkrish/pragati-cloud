@@ -44,6 +44,8 @@ module "pilot" {
   image_tag = var.image_tag
   # Ask Pragathi stays off until the ANTHROPIC_API_KEY repository secret is added.
   anthropic_api_key = var.anthropic_api_key
+  # The short address: mpb-pragati on Vercel passes every request through to this app (docs/custom-domain.md).
+  public_url = "https://mpb-pragati.vercel.app"
   # Pragati's own web address (docs/custom-domain.md): once the DNS records are in place, set the
   # domain and list the addresses, for example
   #   base_domain      = "pragaticloud.in"

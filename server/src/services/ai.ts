@@ -1,11 +1,20 @@
-// Calls to Claude, shared by Ask Pragathi and the document reader. Off unless the platform has a
-// key and the community has switched the assistant on.
+// Calls to Claude, shared by Ask Pragathi and the document reader. Off unless there is a key (the
+// community's own, typed in under Settings, Integrations, or else the installation's) and the
+// community has switched the assistant on.
 import { config } from '../config.ts';
+import { one, type Tx } from '../db.ts';
+import { decryptSecret } from './secrets.ts';
 
-export async function callClaude(body: any) {
+// The key to use for this community: its own when saved and switched on, else the installation's.
+export async function aiKey(tx: Tx): Promise<string> {
+  const r = await one(tx, `select enabled, secret from app.integration_settings where provider = 'anthropic'`);
+  return (r?.enabled ? decryptSecret(r.secret) : null) || config.ask.apiKey;
+}
+
+export async function callClaude(body: any, key: string = config.ask.apiKey) {
   const res = await fetch(`${config.ask.baseUrl}/v1/messages`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': config.ask.apiKey, 'anthropic-version': '2023-06-01' },
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(90_000),
   });
@@ -85,7 +94,7 @@ Copy values exactly as printed; do not guess or calculate missing values; use nu
 Dates as YYYY-MM-DD (Indian documents usually write day first: 05/11/2026 is 5 November 2026). Amounts in rupees as plain numbers without commas.
 Leave out personal details of residents: names, phone numbers and addresses of individuals.`;
 
-export async function readDocument(kind: ReadKind, bytes: Buffer, mediaType: string, model: string) {
+export async function readDocument(kind: ReadKind, bytes: Buffer, mediaType: string, model: string, key?: string) {
   const r = READERS[kind];
   const source = { type: 'base64', media_type: mediaType, data: bytes.toString('base64') };
   const res = await callClaude({
@@ -93,7 +102,7 @@ export async function readDocument(kind: ReadKind, bytes: Buffer, mediaType: str
     tools: [{ name: r.tool, description: r.ask, input_schema: r.schema }],
     tool_choice: { type: 'tool', name: r.tool },
     messages: [{ role: 'user', content: [{ type: mediaType === 'application/pdf' ? 'document' : 'image', source }, { type: 'text', text: r.ask }] }],
-  });
+  }, key);
   const use = (res.content ?? []).find((c: any) => c.type === 'tool_use' && c.name === r.tool);
   if (!use) throw new Error('The document could not be read.');
   if (res.stop_reason === 'max_tokens') throw new Error('The page has too many entries to read at once. Scan fewer lines at a time.');

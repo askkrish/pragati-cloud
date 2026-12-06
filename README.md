@@ -77,6 +77,16 @@ Learnt at JAOA, where twelve committee members work through one facility manager
 | Nothing left with someone who left | Archiving a person unassigns their open jobs, passes their planned checks to the backup and frees the areas they owned, each with a note. |
 | Before real communities | SMS sign-in hardened and tested; own web address ready in Terraform; Tamil for every screen; internal security review and the brief for an outside test; a monthly restore drill; a draft data processing agreement. See [docs/security-and-dpdp.md](docs/security-and-dpdp.md). |
 
+## Demo readiness: integrations, ratings and polls (December 2026)
+
+| Area | What works |
+| --- | --- |
+| Settings, Integrations | The administrator pastes the community's Claude key (for Ask Pragathi and document reading), WhatsApp Cloud API token and phone number ID, and MSG91 key and sender, each with a test button. Keys are encrypted at rest and shown only by their last four characters. Without a key of its own, a community uses the installation's. |
+| Messages | Five events can send a WhatsApp or SMS message: a visitor waiting at the gate (to the home), a notice published (to its audience), a request done (to its raiser, with a link to rate it), the daily update (to the committee) and a poll opened (to its audience). Each is sent after the change is saved, retried, and logged with its outcome. Anyone can stop these messages under Your account; sign-in codes go by the community's WhatsApp or SMS when set up. A demo community's messages go only to one test number. See [docs/whatsapp-and-sms.md](docs/whatsapp-and-sms.md). |
+| Ratings | The person who raised a request rates it (1 to 5 stars and a comment) once it is done. The site manager's and the committee's homes show the average, the share of happy residents and the latest comments. |
+| Polls | Office bearers ask a question with up to ten answers, for everyone, owners or the committee, in the whole community or one block; one vote a person, changeable until it closes; results as votes come in or only after it closes. Open polls show on the resident's home and on the notice board. |
+| Short address | The pilot answers at https://mpb-pragati.vercel.app, a proxy to the Azure address ([docs/custom-domain.md](docs/custom-domain.md)). |
+
 ## What the original Phase 1 delivered
 
 | Area | What works |
@@ -202,7 +212,7 @@ npm run build && node --env-file=.env dist/server/main.js
 
 The app does not read `.env` by itself, so pass `--env-file=.env` (or export the values). Open http://riverside-commons.localhost:8080 (the demo campus: choose a role on the sign-in page), http://demo-fs.localhost:8080 (the operator's portfolio: 90000 50100), or the older samples http://maple-court.localhost:8080, http://riverside-greens.localhost:8080 and http://palm-meadows.localhost:8080 (administrators 90000 10001, 90000 20001 and 90000 30001). Demo communities show the sign-in code on screen. All sample data is invented.
 
-`npm test` runs 162 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
+`npm test` runs 168 tests against a fresh database (set `TEST_ADMIN_URL` if your admin login differs).
 
 Taking the project over, or working with Codex: read [AGENTS.md](AGENTS.md) and [docs/HANDOVER.md](docs/HANDOVER.md).
 

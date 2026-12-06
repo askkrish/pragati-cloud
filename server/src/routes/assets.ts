@@ -28,17 +28,26 @@ const CONTRACT_SQL = `select c.*, ${PLACE()} as place, n.ancestor_ids, a.name as
   from app.asset_contracts c join app.property_nodes n on n.tenant_id = c.tenant_id and n.id = c.node_id
   left join app.assets a on a.tenant_id = c.tenant_id and a.id = c.asset_id`;
 
+// The register (not contracts or renewals) is also open to staff who do the work (operations.update),
+// so a technician can find the pump or lift a problem is about, and scan its label.
+function registerScopes(actor: Actor): string[] | null {
+  const gs = actor.grants.filter(g => ['operations.view', 'operations.manage', 'operations.update'].some(k => g.perms.has(k)));
+  if (gs.some(g => g.scope === null)) return null;
+  return [...new Set(gs.map(g => g.scope as string))];
+}
+const seesRegister = (actor: Actor, node: { id: string; ancestor_ids: string[] }) => sees(actor, node) || actor.can('operations.update', node);
+
 async function loadAsset(tx: Tx, actor: Actor, id: string) {
   const a = await one(tx, `select a.*, n.ancestor_ids, ${PLACE()} as place, f.name as facility from app.assets a
     join app.property_nodes n on n.tenant_id = a.tenant_id and n.id = a.node_id
     left join app.facilities f on f.tenant_id = a.tenant_id and f.id = a.facility_id where a.id = $1`, [id]) ?? notFound('That asset');
-  if (!sees(actor, { id: a.node_id, ancestor_ids: a.ancestor_ids })) notFound('That asset');
+  if (!seesRegister(actor, { id: a.node_id, ancestor_ids: a.ancestor_ids })) notFound('That asset');
   return a;
 }
 
 export async function assetRoutes(app: FastifyInstance, run: Runner, _svc: Services) {
   app.get('/api/assets', async req => run.auth(req, async ({ tx, actor }) => {
-    const scopes = seeScopes(actor);
+    const scopes = registerScopes(actor);
     if (scopes !== null && !scopes.length) forbidden();
     const day = await today(tx);
     return many(tx, `select a.id, a.ref, a.name, a.kind, a.service_by, ${PLACE()} as place, f.name as facility,
@@ -65,7 +74,8 @@ export async function assetRoutes(app: FastifyInstance, run: Runner, _svc: Servi
       where s.asset_id = $1 order by s.serviced_on desc, s.created_at desc limit 50`, [a.id]);
     const node = { id: a.node_id, ancestor_ids: a.ancestor_ids };
     const next = services.find(x => x.next_due_on)?.next_due_on ?? null;
-    return { ...a, contracts, routines, work, services, nextServiceOn: next, serviceOverdue: !!next && next < day,
+    // Contracts and their costs are for those who see all operations, not for staff using the register.
+    return { ...a, contracts: sees(actor, node) ? contracts : [], routines, work, services, nextServiceOn: next, serviceOverdue: !!next && next < day,
       canManage: manages(actor, node), canLog: manages(actor, node) || actor.can('operations.update', node) };
   }));
 

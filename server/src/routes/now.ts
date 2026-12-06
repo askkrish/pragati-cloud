@@ -34,7 +34,8 @@ type JobFilter = { assignedTo?: string; raisedBy?: string; scopes?: string[] | n
 async function jobs(tx: Tx, sla: Sla, f: JobFilter): Promise<NowItem[]> {
   const statuses = f.includeDone ? [...OPEN, 'done'] : OPEN;
   const rows = await many(tx, `select w.id, w.ref, w.title, w.kind, w.category, w.priority, w.status, w.created_at, w.completed_at,
-      ${RESPONDED_AT()} as responded_at, ${PLACE()} as place, u.label as unit, ap.full_name as assignee
+      ${RESPONDED_AT()} as responded_at, ${PLACE()} as place, u.label as unit, ap.full_name as assignee,
+      (select f.rating from app.work_feedback f where f.tenant_id = w.tenant_id and f.work_order_id = w.id) as rating
     from app.work_orders w join app.property_nodes n on n.tenant_id = w.tenant_id and n.id = w.node_id
     left join app.units u on u.tenant_id = w.tenant_id and u.id = w.unit_id
     left join app.people ap on ap.tenant_id = w.tenant_id and ap.id = w.assignee_person_id
@@ -50,7 +51,9 @@ async function jobs(tx: Tx, sla: Sla, f: JobFilter): Promise<NowItem[]> {
     const c = jobClocks(sla, w);
     return { type: 'job', id: w.id, ref: w.ref, title: w.title, place: w.unit ? `${w.unit}, ${w.place}` : w.place, who: w.assignee,
       status: w.status, priority: w.priority, kind: w.kind, category: w.category,
-      clock: w.status === 'done' ? null : c.fix, response: w.assignee ? null : c.response, to: `/work/orders/${w.id}` } as NowItem;
+      clock: w.status === 'done' ? null : c.fix, response: w.assignee ? null : c.response, to: `/work/orders/${w.id}`,
+      // On the raiser's own home: a finished request they have not rated yet.
+      needs: f.raisedBy && w.kind === 'request' && w.status === 'done' ? { rateMe: w.rating === null } : undefined } as NowItem;
   });
 }
 

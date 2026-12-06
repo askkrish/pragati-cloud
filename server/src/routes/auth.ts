@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { clientIp, SESSION_COOKIE, type Runner, type Services } from '../app.ts';
 import { newOtp, newSessionToken, normalisePhone, otpHash, tokenHash } from '../auth/crypto.ts';
 import { config } from '../config.ts';
+import { integrations, sendSignInCode } from '../services/messaging.ts';
 import { one } from '../db.ts';
 import { fail } from '../errors.ts';
 import { writeAudit } from '../services/audit.ts';
@@ -34,10 +35,12 @@ export async function authRoutes(app: FastifyInstance, run: Runner, svc: Service
       const r = await one(tx, 'select * from auth_api.otp_start($1, $2, $3, $4, $5, $6)',
         [tenant.id, challengeId, phone, otpHash(challengeId, code), config.otpTtlSeconds, clientIp(req)]);
       if (r.status === 'rate_limited') fail(429, 'Too many codes were requested. Please wait 15 minutes.', 'rate_limited');
-      return { ...r, platform: tenant.platform_name, demo: tenant.is_demo };
+      return { ...r, platform: tenant.platform_name, demo: tenant.is_demo, channels: r.deliver && !tenant.is_demo ? await integrations(tx) : null };
     });
-    // Demo communities (made-up data only) show the code on screen instead of sending an SMS.
-    if (res.deliver && !res.demo) await svc.sms.sendOtp(phone, code, res.platform);
+    // Demo communities (made-up data only) show the code on screen instead of sending a message.
+    // A real community sends it by its own WhatsApp or SMS when set up, else by the installation's SMS.
+    if (res.deliver && !res.demo && !(res.channels && await sendSignInCode(res.channels, phone, code, res.platform)))
+      await svc.sms.sendOtp(phone, code, res.platform);
     return { challengeId, message: 'If this number has access, a 6-digit code is on its way.',
       ...((config.showOtpInResponse || res.demo) && res.deliver ? { devCode: code } : {}) };
   });
