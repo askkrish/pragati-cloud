@@ -132,7 +132,13 @@ function DraftRequest({ draft }: { draft: any }) {
 function AssistantOff({ status, reload }: { status: any; reload: () => void }) {
   const { community } = useApp();
   const act = useAction();
-  if (!status?.configured) return <p className="note" style={{ maxWidth: '68ch' }}>{community.assistantName} is not available on this platform yet. It needs the platform's AI key, which the platform team adds.</p>;
+  if (!status?.configured) return <section className="panel pad" style={{ maxWidth: '68ch' }}>
+    <h2>{community.assistantName} is not ready yet</h2>
+    {status?.canSwitch ? <>
+      <p>It needs a Claude key from Anthropic. Paste your community's key under Integrations; it is kept encrypted, and your community is billed by Anthropic for what it uses.</p>
+      <div className="actions"><Link to="/settings/integrations" className="button primary">Add the key</Link></div>
+    </> : <p>Your community's administrator can switch it on by adding its key.</p>}
+  </section>;
   return <section className="panel pad" style={{ maxWidth: '68ch' }}>
     <h2>{community.assistantName} is switched off for this community</h2>
     {status.canSwitch ? <>

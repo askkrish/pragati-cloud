@@ -257,5 +257,6 @@ export const taMore: Record<string, string> = {
   'How the resident rated it': 'குடியிருப்பாளரின் மதிப்பீடு', 'Change your rating': 'மதிப்பீட்டை மாற்று', 'How did we do?': 'எங்கள் பணி எப்படி இருந்தது?',
   'Tap a star': 'ஒரு நட்சத்திரத்தைத் தொடுங்கள்', 'Anything to add (optional)': 'சேர்க்க ஏதேனும் (விருப்பம்)',
   'What went well, or what could be better': 'எது நன்றாக இருந்தது, எதை மேம்படுத்தலாம்', 'Send rating': 'மதிப்பீட்டை அனுப்பு', '{n} of 5': '5 இல் {n}',
+  'raised by': 'எழுப்பியவர்', 'Not yet given to anyone': 'இன்னும் யாருக்கும் ஒதுக்கப்படவில்லை',
   Poor: 'மோசம்', 'Not good': 'நன்றாக இல்லை', 'All right': 'பரவாயில்லை', Good: 'நன்று', 'Very good': 'மிக நன்று',
 };

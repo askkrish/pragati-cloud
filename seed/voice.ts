@@ -17,12 +17,20 @@ const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >
 
 // Association communities raise fewer demo jobs than the campus; give each a run of finished requests
 // over the last six weeks (once), so request history and ratings mean something there too.
+// Most are fixed within the day, as a decent site manages; two run late.
 const PAST = [
-  ['Bathroom tap leaking', 'plumbing', 26, 1.2], ['Corridor light not working outside the flat', 'electrical', 39, 0.4],
-  ['Kitchen sink blocked', 'plumbing', 31, 0.8], ['Main door lock stiff', 'general', 22, 2.5], ['Balcony drain overflowing in rain', 'plumbing', 44, 3.8],
-  ['Doorbell not ringing', 'electrical', 12, 0.6], ['Seepage patch on the bedroom wall', 'general', 36, 6.0], ['Exhaust fan noisy in the kitchen', 'electrical', 18, 1.0],
-  ['Low water pressure in the shower', 'plumbing', 9, 1.5], ['Window latch broken', 'general', 28, 2.0], ['Power socket sparking in the hall', 'electrical', 15, 0.3],
-  ['Mosquitoes from the duct area', 'housekeeping', 6, 1.1],
+  ['Bathroom tap leaking', 'plumbing', 26, 0.6], ['Corridor light not working outside the flat', 'electrical', 39, 0.4],
+  ['Kitchen sink blocked', 'plumbing', 31, 0.8], ['Main door lock stiff', 'general', 22, 0.9], ['Balcony drain overflowing in rain', 'plumbing', 44, 2.8],
+  ['Doorbell not ringing', 'electrical', 12, 0.6], ['Seepage patch on the bedroom wall', 'general', 36, 4.0], ['Exhaust fan noisy in the kitchen', 'electrical', 18, 0.7],
+  ['Low water pressure in the shower', 'plumbing', 9, 0.5], ['Window latch broken', 'general', 28, 0.9], ['Power socket sparking in the hall', 'electrical', 15, 0.3],
+  ['Mosquitoes from the duct area', 'housekeeping', 6, 0.3],
+] as const;
+
+// Housekeeping is what the operator is contracted for in the association demos, so its scorecard
+// measures these: each past month gets a handful of requests, all but one fixed within the day.
+const HOUSEKEEPING = [
+  ['Lift lobby not swept since morning', 3], ['Garbage not collected from our floor', 5], ['Stairwell needs mopping after the rain', 4],
+  ['Cobwebs along the corridor ceiling', 6], ['Bad smell near the garbage chute', 30],
 ] as const;
 
 export async function seedPastRequests(tx: Tx) {
@@ -47,7 +55,7 @@ export async function seedPastRequests(tx: Tx) {
     const ref = (await one(tx, `select app.next_ref('work', 'WO') as ref`))!.ref;
     const w = (await one(tx, `insert into app.work_orders (ref, kind, title, category, priority, status, node_id, unit_id, raised_by, assignee_person_id,
         started_at, completed_at, closed_at, created_at, updated_at) values ($1, 'request', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13) returning id`,
-      [ref, title, category, category === 'electrical' && fixDays < 0.5 ? 'urgent' : 'normal', status, home.node_id, home.unit_id, home.person_id, fixer.id,
+      [ref, title, category, category === 'electrical' && fixDays < 0.35 ? 'urgent' : 'normal', status, home.node_id, home.unit_id, home.person_id, fixer.id,
         started, done, status === 'closed' ? closed : null, created]))!;
     const up = (kind: string, at: Date, body: string, by: string, from: string | null = null, to: string | null = null) => tx.query(
       `insert into app.work_updates (work_order_id, person_id, kind, body, from_status, to_status, at) values ($1, $2, $3, $4, $5, $6, $7)`,
@@ -106,6 +114,46 @@ export async function seedPersonaRequests(tx: Tx) {
       if (closed) await up('status', closed, 'Checked and closed', fixer.id, 'done', 'closed');
       if (rating) await tx.query(`insert into app.work_feedback (work_order_id, person_id, rating, comment, created_at, updated_at) values ($1, $2, $3, $4, $5, $5)`,
         [w.id, who.id, rating, 'Came within the hour and fixed it properly.', closed]);
+      n++;
+    }
+  }
+  return n;
+}
+
+export async function seedHousekeeping(tx: Tx) {
+  const homes = await many(tx, `select distinct on (u.id) u.id as unit_id, u.node_id, o.person_id from app.units u
+      join app.ownerships o on o.tenant_id = u.tenant_id and o.unit_id = u.id and o.ends_on is null
+    where u.archived_at is null order by u.id, o.person_id limit 200`);
+  const fixer = await one(tx, `select p.id from app.memberships m join app.roles r on r.tenant_id = m.tenant_id and r.id = m.role_id
+    join app.people p on p.tenant_id = m.tenant_id and p.id = m.person_id and p.archived_at is null
+    where m.status = 'active' and r.key = any (array['housekeeping', 'staff', 'facility_manager', 'site_manager']) order by array_position(array['housekeeping', 'staff', 'facility_manager', 'site_manager'], r.key), p.phone_e164 limit 1`);
+  if (!fixer || homes.length < 5) return 0;
+  let n = 0;
+  // The last two whole months, and this month so far.
+  for (const back of [2, 1, 0]) {
+    const start = (await one(tx, `select (date_trunc('month', now() at time zone t.timezone) - make_interval(months => $1))::date as d,
+        (date_trunc('month', now() at time zone t.timezone) - make_interval(months => $1 - 1))::date as e from app.tenants t`, [back]))!;
+    const have = (await one(tx, `select count(*)::int as n from app.work_orders where kind = 'request' and category = 'housekeeping'
+      and created_at >= $1::date and created_at < $2::date`, [start.d, start.e]))!.n;
+    const want = back === 0 ? 2 : HOUSEKEEPING.length;
+    for (const [i, [title, hours]] of HOUSEKEEPING.slice(0, Math.max(0, want - have)).entries()) {
+      const day = new Date(new Date(start.d).getTime() + (3 + i * 5) * 86_400_000 + (9 + i) * 3_600_000 - 5.5 * 3_600_000);
+      if (day.getTime() + hours * 3_600_000 > Date.now() - 3_600_000) continue;
+      const home = homes[(hash(title) + back * 11) % homes.length];
+      const assigned = new Date(day.getTime() + 25 * 60_000), started = new Date(day.getTime() + 50 * 60_000);
+      const done = new Date(day.getTime() + hours * 3_600_000), closed = new Date(done.getTime() + 6 * 3_600_000);
+      const ref = (await one(tx, `select app.next_ref('work', 'WO') as ref`))!.ref;
+      const w = (await one(tx, `insert into app.work_orders (ref, kind, title, category, priority, status, node_id, unit_id, raised_by, assignee_person_id,
+          started_at, completed_at, closed_at, created_at, updated_at) values ($1, 'request', $2, 'housekeeping', 'normal', 'closed', $3, $4, $5, $6, $7, $8, $9, $10, $10) returning id`,
+        [ref, title, home.node_id, home.unit_id, home.person_id, fixer.id, started, done, closed, day]))!;
+      const up = (kind: string, at: Date, body: string, by: string, from: string | null = null, to: string | null = null) => tx.query(
+        `insert into app.work_updates (work_order_id, person_id, kind, body, from_status, to_status, at) values ($1, $2, $3, $4, $5, $6, $7)`,
+        [w.id, by, kind, body, from, to, at]);
+      await up('created', day, 'Request raised', home.person_id, null, 'open');
+      await up('assigned', assigned, 'Assigned to staff', fixer.id);
+      await up('status', started, 'Work started', fixer.id, 'open', 'in_progress');
+      await up('status', done, 'Cleaned and checked', fixer.id, 'in_progress', 'done');
+      await up('status', closed, 'Checked and closed', fixer.id, 'done', 'closed');
       n++;
     }
   }

@@ -60,7 +60,7 @@ export function JobCard({ item, compact = false }: { item: NowItem; compact?: bo
   const who = item.who === me.person.name ? t('You') : item.who;
   const respond = !item.who && item.response && item.type === 'job';
   const clock = respond ? item.response : item.clock;
-  const meta = [item.place, item.type === 'job' ? (who ? who : 'Not yet given to anyone') : item.type === 'approval' ? `raised by ${who}` : who,
+  const meta = [item.place, item.type === 'job' ? (who ? who : t('Not yet given to anyone')) : item.type === 'approval' ? `${t('raised by')} ${who}` : who,
     item.priority && item.priority !== 'normal' ? PRIORITY[item.priority] : null,
     item.type === 'approval' && item.needs?.amountPaise ? rupees(item.needs.amountPaise) : null].filter(Boolean).join(' · ');
   return <Link to={item.to} className={`job-card${compact ? ' compact' : ''}`}>

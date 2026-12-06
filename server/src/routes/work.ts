@@ -241,6 +241,12 @@ export async function workRoutes(app: FastifyInstance, run: Runner, _svc: Servic
         asset_id = case when $12 then $13 else asset_id end where id = $1`,
       [w.id, b.title ?? null, b.details ?? null, b.category ?? null, b.priority ?? null, b.assigneeId !== undefined, b.assigneeId ?? null,
         b.dueOn !== undefined, b.dueOn ?? null, (req.body as any)?.estimate !== undefined, b.estimate, b.assetId !== undefined, b.assetId ?? null]);
+    // Giving a new job to someone accepts it, so they can start straight away.
+    if (w.status === 'new' && b.assigneeId) {
+      await tx.query(`update app.work_orders set status = 'open' where id = $1`, [w.id]);
+      await tx.query(`insert into app.work_updates (work_order_id, person_id, kind, body, from_status, to_status) values ($1, $2, 'status', '', 'new', 'open')`,
+        [w.id, actor.personId]);
+    }
     await audit('work.updated', 'work_order', w.id, `${w.ref} changed`, { changed: Object.keys(b) });
     return { ok: true };
   }));

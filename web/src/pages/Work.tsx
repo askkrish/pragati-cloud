@@ -298,12 +298,15 @@ export function Stars({ value, size = 'm' }: { value: number; size?: 's' | 'm' }
 function RateWork({ id, feedback, canRate, onDone }: { id: string; feedback: any; canRate: boolean; onDone: () => void }) {
   const [rating, setRating] = useState<number>(feedback?.rating ?? 0);
   const [comment, setComment] = useState<string>(feedback?.comment ?? '');
+  // What is shown once sent: the rating just given, until the page reloads with the saved one.
+  const [shown, setShown] = useState<{ rating: number; comment: string } | null>(feedback ?? null);
   const [editing, setEditing] = useState(!feedback);
   const { busy, error, run } = useAction();
-  if (!canRate || !editing) return <section className="panel pad rate-card">
+  if (!canRate && !shown) return null;
+  if (shown && (!canRate || !editing)) return <section className="panel pad rate-card">
     <h2>{canRate ? t('Your rating') : t('How the resident rated it')}</h2>
-    <p><Stars value={feedback.rating} /> <b>{t(STAR_WORDS[feedback.rating])}</b></p>
-    {feedback.comment && <p className="quiet">“{feedback.comment}”</p>}
+    <p><Stars value={shown.rating} /> <b>{t(STAR_WORDS[shown.rating])}</b></p>
+    {shown.comment && <p className="quiet">“{shown.comment}”</p>}
     {canRate && <button className="link-button" onClick={() => setEditing(true)}>{t('Change your rating')}</button>}
   </section>;
   return <section className="panel pad rate-card">
@@ -317,7 +320,7 @@ function RateWork({ id, feedback, canRate, onDone }: { id: string; feedback: any
       placeholder={t('What went well, or what could be better')} /></label>
     <ErrorNote error={error} />
     <div className="actions"><button className="primary" disabled={busy || !rating} onClick={() => run(async () => {
-      await api.post(`/api/work/${id}/rating`, { rating, comment }); setEditing(false); onDone(); })}>{t('Send rating')}</button></div>
+      await api.post(`/api/work/${id}/rating`, { rating, comment: comment.trim() }); setShown({ rating, comment: comment.trim() }); setEditing(false); onDone(); })}>{t('Send rating')}</button></div>
   </section>;
 }
 

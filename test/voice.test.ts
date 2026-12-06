@@ -247,3 +247,13 @@ test('the page itself is never cached, so a deploy reaches everyone at once', as
   assert.equal(r.raw.headers['cache-control'], 'no-store');
   assert.equal((await h.client(C.host).get('/notices')).raw.headers['cache-control'], 'no-store');
 });
+
+test('giving a new request to someone accepts it, so they can start at once', async () => {
+  const r = ok(await ownerB.post('/api/work', { kind: 'request', unitId: C.unitB.id, title: 'Door closer broken', category: 'general' }));
+  assert.equal(ok(await fm.get(`/api/work/${r.id}`)).status, 'new');
+  const [me] = await h.asOwner(C.id, `select id from app.people where phone_e164 = '+919000910001'`);
+  ok(await fm.patch(`/api/work/${r.id}`, { assigneeId: me.id }));
+  const w = ok(await fm.get(`/api/work/${r.id}`));
+  assert.equal(w.status, 'open');
+  assert.ok(w.actions.moves.some((m: any) => m.to === 'in_progress'), 'the person it was given to can start it');
+});

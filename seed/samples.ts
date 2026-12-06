@@ -23,7 +23,7 @@ import { createStorage } from '../server/src/services/storage.ts';
 import { CAMPUS, seedCampus } from './campus.ts';
 import { seedCampusMoney } from './campus-money.ts';
 import { seedPlan } from './plan.ts';
-import { seedPastRequests, seedPersonaRequests, seedPolls, seedRatings } from './voice.ts';
+import { seedHousekeeping, seedPastRequests, seedPersonaRequests, seedPolls, seedRatings } from './voice.ts';
 
 const appUrl = process.env.DATABASE_URL_APP ?? 'postgres://pragati_web:pragati-dev-only@localhost:5433/pragati_dev';
 const platformUrl = process.env.DATABASE_URL_PLATFORM ?? 'postgres://pragati_ops:pragati-dev-only@localhost:5433/pragati_dev';
@@ -361,7 +361,7 @@ for (const slug of [CAMPUS, 'maple-court']) {
 
 // Residents' ratings of finished requests, and the polls, in every demo community, kept current.
 for (const r of (await platform.query(`select id, slug from app.tenants where is_demo order by slug`)).rows) {
-  const [past, rated, polls] = await withTenant(pool, r.id, async tx => [await seedPastRequests(tx) + await seedPersonaRequests(tx), await seedRatings(tx), await seedPolls(tx)]);
+  const [past, rated, polls] = await withTenant(pool, r.id, async tx => [await seedPastRequests(tx) + await seedPersonaRequests(tx) + (r.slug === 'riverside-commons' ? 0 : await seedHousekeeping(tx)), await seedRatings(tx), await seedPolls(tx)]);
   if (past || rated || polls) console.log(`${r.slug}: ${past} past requests added, ${rated} requests rated, ${polls} polls made.`);
 }
 
